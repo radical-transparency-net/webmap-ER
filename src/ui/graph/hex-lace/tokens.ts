@@ -1,3 +1,5 @@
+import { getPatternById } from '../../../core/rt/patterns';
+
 export type HexTheme = 'light' | 'dark';
 
 export type LinkFamilyKey =
@@ -228,4 +230,163 @@ export function resolveLinkFamily(rel: string): { familyKey: LinkFamilyKey; isRt
     return { familyKey: matched, isRt: true };
   }
   return { familyKey: 'other', isRt: false };
+}
+
+export type PatternGroupKey =
+  | 'PT-01'
+  | 'PT-02'
+  | 'PT-03'
+  | 'PT-04'
+  | 'PT-05'
+  | 'PT-06'
+  | 'PT-07'
+  | 'PT-08'
+  | 'PT-09'
+  | 'OTHER';
+
+export interface PatternGroupDef {
+  key: PatternGroupKey;
+  rtCode: string;
+  label: string;
+  shortLabel: string;
+  accentFamily: LinkFamilyKey;
+}
+
+export const PATTERN_GROUP_ORDER: PatternGroupKey[] = [
+  'PT-01',
+  'PT-02',
+  'PT-03',
+  'PT-04',
+  'PT-05',
+  'PT-06',
+  'PT-07',
+  'PT-08',
+  'PT-09',
+  'OTHER'
+];
+
+export const PATTERN_GROUPS: Record<PatternGroupKey, PatternGroupDef> = {
+  'PT-01': {
+    key: 'PT-01',
+    rtCode: 'RT-P01',
+    label: 'Profile Conformity',
+    shortLabel: 'RT-P01 · PROFILE CONFORMITY',
+    accentFamily: 'conformity'
+  },
+  'PT-02': {
+    key: 'PT-02',
+    rtCode: 'RT-P02',
+    label: 'Profile Composition',
+    shortLabel: 'RT-P02 · PROFILE COMPOSITION',
+    accentFamily: 'conformity'
+  },
+  'PT-03': {
+    key: 'PT-03',
+    rtCode: 'RT-P03',
+    label: 'Content Negotiation',
+    shortLabel: 'RT-P03 · CONTENT NEGOTIATION',
+    accentFamily: 'conneg'
+  },
+  'PT-04': {
+    key: 'PT-04',
+    rtCode: 'RT-P04',
+    label: 'Direct Metadata',
+    shortLabel: 'RT-P04 · DIRECT METADATA',
+    accentFamily: 'description'
+  },
+  'PT-05': {
+    key: 'PT-05',
+    rtCode: 'RT-P05',
+    label: 'Subsetting API',
+    shortLabel: 'RT-P05 · SUBSETTING API',
+    accentFamily: 'description'
+  },
+  'PT-06': {
+    key: 'PT-06',
+    rtCode: 'RT-P06',
+    label: 'Hostwide Discovery',
+    shortLabel: 'RT-P06 · HOSTWIDE DISCOVERY',
+    accentFamily: 'transport'
+  },
+  'PT-07': {
+    key: 'PT-07',
+    rtCode: 'RT-P07',
+    label: 'Catalog Assistance',
+    shortLabel: 'RT-P07 · CATALOG ASSISTANCE',
+    accentFamily: 'structure'
+  },
+  'PT-08': {
+    key: 'PT-08',
+    rtCode: 'RT-P08',
+    label: 'Large Linksets',
+    shortLabel: 'RT-P08 · LARGE LINKSETS',
+    accentFamily: 'discovery'
+  },
+  'PT-09': {
+    key: 'PT-09',
+    rtCode: 'RT-P09',
+    label: 'Release Linking',
+    shortLabel: 'RT-P09 · RELEASE LINKING',
+    accentFamily: 'lifecycle'
+  },
+  OTHER: {
+    key: 'OTHER',
+    rtCode: 'OTHER',
+    label: 'Other Relations',
+    shortLabel: 'OTHER RELATIONS',
+    accentFamily: 'other'
+  }
+};
+
+const REL_TO_PRIMARY_PATTERN = new Map<string, PatternGroupKey>([
+  ['profile', 'PT-01'],
+  ['type', 'PT-01'],
+  ['http://schema.org/haspart', 'PT-02'],
+  ['schema:haspart', 'PT-02'],
+  ['haspart', 'PT-02'],
+  ['http://schema.org/ispartof', 'PT-02'],
+  ['ispartof', 'PT-02'],
+  ['alternate', 'PT-03'],
+  ['self', 'PT-03'],
+  ['canonical', 'PT-03'],
+  ['describedby', 'PT-04'],
+  ['describes', 'PT-04'],
+  ['cite-as', 'PT-04'],
+  ['author', 'PT-04'],
+  ['license', 'PT-04'],
+  ['service-desc', 'PT-05'],
+  ['service-doc', 'PT-05'],
+  ['service-meta', 'PT-05'],
+  ['status', 'PT-05'],
+  ['robots', 'PT-06'],
+  ['sitemap', 'PT-06'],
+  ['loc', 'PT-06'],
+  ['rs:ln', 'PT-06'],
+  ['redirect', 'PT-06'],
+  ['item', 'PT-07'],
+  ['collection', 'PT-07'],
+  ['api-catalog', 'PT-07'],
+  ['index', 'PT-07'],
+  ['search', 'PT-07'],
+  ['linkset', 'PT-08'],
+  ['latest-version', 'PT-09'],
+  ['predecessor-version', 'PT-09'],
+  ['successor-version', 'PT-09'],
+  ['version-history', 'PT-09']
+]);
+
+/** Maps any link relation token to its single canonical primary RT-Pattern subgroup key. */
+export function resolvePrimaryPatternGroup(rel: string): PatternGroupKey {
+  const norm = (rel || '').toLowerCase().trim();
+  return REL_TO_PRIMARY_PATTERN.get(norm) || 'OTHER';
+}
+
+/** Returns all normalized lowercase required and recommended relations belonging to an RT pattern. */
+export function getRelationsForPattern(patternId: string): Set<string> {
+  if (!patternId || patternId === 'ALL' || patternId === 'OTHER') return new Set();
+  const def = getPatternById(patternId);
+  if (!def) return new Set();
+  return new Set(
+    [...def.requiredRelations, ...def.recommendedRelations].map(r => r.toLowerCase().trim())
+  );
 }

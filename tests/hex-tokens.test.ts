@@ -5,7 +5,11 @@ import {
   EDGE_STYLES,
   LINK_FAMILIES,
   RT_RELS,
-  resolveLinkFamily
+  resolveLinkFamily,
+  PATTERN_GROUP_ORDER,
+  PATTERN_GROUPS,
+  resolvePrimaryPatternGroup,
+  getRelationsForPattern
 } from '../src/ui/graph/hex-lace/tokens';
 import { STATION_ICONS, inferStationType } from '../src/ui/graph/hex-lace/icons';
 
@@ -76,5 +80,31 @@ describe('60-deg Hex-Lace Tokens & Icons', () => {
     expect(inferStationType('sitemap', 'https://example.org/sitemap.xml')).toBe('sitemap');
     expect(inferStationType('robots', 'https://example.org/robots.txt')).toBe('robots');
     expect(inferStationType('custom-rel', 'https://example.org/thing')).toBe('resource');
+  });
+
+  it('maps relations to canonical primary RT-Pattern subgroups and resolves shared pattern relations', () => {
+    expect(PATTERN_GROUP_ORDER).toEqual([
+      'PT-01', 'PT-02', 'PT-03', 'PT-04', 'PT-05', 'PT-06', 'PT-07', 'PT-08', 'PT-09', 'OTHER'
+    ]);
+    expect(PATTERN_GROUPS['PT-01'].shortLabel).toBe('RT-P01 · PROFILE CONFORMITY');
+    expect(resolvePrimaryPatternGroup('profile')).toBe('PT-01');
+    expect(resolvePrimaryPatternGroup('http://schema.org/hasPart')).toBe('PT-02');
+    expect(resolvePrimaryPatternGroup('alternate')).toBe('PT-03');
+    expect(resolvePrimaryPatternGroup('self')).toBe('PT-03');
+    expect(resolvePrimaryPatternGroup('describedby')).toBe('PT-04');
+    expect(resolvePrimaryPatternGroup('cite-as')).toBe('PT-04');
+    expect(resolvePrimaryPatternGroup('service-desc')).toBe('PT-05');
+    expect(resolvePrimaryPatternGroup('sitemap')).toBe('PT-06');
+    expect(resolvePrimaryPatternGroup('item')).toBe('PT-07');
+    expect(resolvePrimaryPatternGroup('linkset')).toBe('PT-08');
+    expect(resolvePrimaryPatternGroup('latest-version')).toBe('PT-09');
+    expect(resolvePrimaryPatternGroup('stylesheet')).toBe('OTHER');
+    expect(resolvePrimaryPatternGroup('deprecated')).toBe('OTHER');
+
+    const pt01Rels = getRelationsForPattern('PT-01');
+    expect(pt01Rels.has('profile')).toBe(true);
+    expect(pt01Rels.has('describedby')).toBe(true);
+    expect(pt01Rels.has('type')).toBe(true);
+    expect(getRelationsForPattern('ALL').size).toBe(0);
   });
 });
