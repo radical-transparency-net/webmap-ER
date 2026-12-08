@@ -388,3 +388,94 @@ export function computeHexHullZone(
   });
   return clipHalfPlanes(planes);
 }
+
+export interface OrientedBox {
+  cx: number;
+  cy: number;
+  halfW: number;
+  halfH: number;
+  angleDeg: number;
+}
+
+/** Return the 4 rotated world-space corners of an `OrientedBox`. */
+export function obbCorners(box: OrientedBox): [Point, Point, Point, Point] {
+  const rad = (box.angleDeg * Math.PI) / 180;
+  const ca = Math.cos(rad);
+  const sa = Math.sin(rad);
+  const signs: Array<[number, number]> = [
+    [-1, -1],
+    [1, -1],
+    [1, 1],
+    [-1, 1]
+  ];
+  return signs.map(([sx, sy]) => {
+    const lx = sx * box.halfW;
+    const ly = sy * box.halfH;
+    return [box.cx + lx * ca - ly * sa, box.cy + lx * sa + ly * ca] as Point;
+  }) as [Point, Point, Point, Point];
+}
+
+/** Test intersection between two 2D `OrientedBox` bounds via 4-axis SAT projection. */
+export function obbIntersects(a: OrientedBox, b: OrientedBox, pad = 2): boolean {
+  const aPadded: OrientedBox = { ...a, halfW: a.halfW + pad * 0.5, halfH: a.halfH + pad * 0.5 };
+  const bPadded: OrientedBox = { ...b, halfW: b.halfW + pad * 0.5, halfH: b.halfH + pad * 0.5 };
+  const ca = obbCorners(aPadded);
+  const cb = obbCorners(bPadded);
+
+  const axes: Point[] = [];
+  for (const angDeg of [aPadded.angleDeg, bPadded.angleDeg]) {
+    const rad = (angDeg * Math.PI) / 180;
+    const c = Math.cos(rad);
+    const s = Math.sin(rad);
+    axes.push([c, s], [-s, c]);
+  }
+
+  for (const [ax, ay] of axes) {
+    let minA = Number.POSITIVE_INFINITY;
+    let maxA = Number.NEGATIVE_INFINITY;
+    for (const [px, py] of ca) {
+      const proj = px * ax + py * ay;
+      if (proj < minA) minA = proj;
+      if (proj > maxA) maxA = proj;
+    }
+    let minB = Number.POSITIVE_INFINITY;
+    let maxB = Number.NEGATIVE_INFINITY;
+    for (const [px, py] of cb) {
+      const proj = px * ax + py * ay;
+      if (proj < minB) minB = proj;
+      if (proj > maxB) maxB = proj;
+    }
+    if (maxA < minB || maxB < minA) return false;
+  }
+  return true;
+}
+
+/** Build a conservative `OrientedBox` for an SVG text label including halo stroke padding. */
+export function measureLabelObb(
+  text: string,
+  x: number,
+  y: number,
+  anchor: 'start' | 'middle' | 'end',
+  fontSize: number,
+  angleDeg = 0
+): OrientedBox {
+  const width = Math.max(14, text.length * fontSize * 0.66 + 10);
+  const height = fontSize + 8;
+  const halfW = width * 0.5;
+  const halfH = height * 0.5;
+
+  const localShiftX = anchor === 'start' ? halfW - 4 : anchor === 'end' ? -(halfW - 4) : 0;
+  const localShiftY = -fontSize * 0.30;
+
+  const rad = (angleDeg * Math.PI) / 180;
+  const ca = Math.cos(rad);
+  const sa = Math.sin(rad);
+
+  return {
+    cx: x + localShiftX * ca - localShiftY * sa,
+    cy: y + localShiftX * sa + localShiftY * ca,
+    halfW,
+    halfH,
+    angleDeg
+  };
+}

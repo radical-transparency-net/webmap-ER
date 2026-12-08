@@ -8,7 +8,10 @@ import {
   offsetPolyline,
   trimPolylineToHexes,
   buildFilletedPath,
-  computeHexHullZone
+  computeHexHullZone,
+  obbCorners,
+  obbIntersects,
+  measureLabelObb
 } from '../src/ui/graph/hex-lace/lattice';
 
 describe('60-deg Tullegrond Lattice Geometry', () => {
@@ -104,5 +107,25 @@ describe('60-deg Tullegrond Lattice Geometry', () => {
     expect(hull.edgeMap.NE).toBeDefined();
     expect(hull.edgeMap.SW).toBeDefined();
     expect(computeHexHullZone([], 26)).toEqual({ points: [], edgeMap: {} });
+  });
+
+  it('computes 2D SAT OBB intersections and measures anchored rotated labels', () => {
+    const a = { cx: 0, cy: 0, halfW: 30, halfH: 10, angleDeg: 0 };
+    const bOverlap = { cx: 40, cy: 5, halfW: 20, halfH: 10, angleDeg: 0 };
+    const bSeparate = { cx: 80, cy: 0, halfW: 20, halfH: 10, angleDeg: 0 };
+    expect(obbIntersects(a, bOverlap, 0)).toBe(true);
+    expect(obbIntersects(a, bSeparate, 0)).toBe(false);
+
+    // Touching within pad margin counts as intersecting
+    const bPadTouch = { cx: 51, cy: 0, halfW: 20, halfH: 10, angleDeg: 0 };
+    expect(obbIntersects(a, bPadTouch, 0)).toBe(false);
+    expect(obbIntersects(a, bPadTouch, 2)).toBe(true);
+
+    // Rotated 60-deg corner bounds and anchor offsets
+    const startBox = measureLabelObb('rel=profile', 100, 50, 'start', 10, 60);
+    expect(obbCorners(startBox)).toHaveLength(4);
+    expect(startBox.angleDeg).toBe(60);
+    const middleBox = measureLabelObb('rel=profile', 100, 50, 'middle', 10, 0);
+    expect(middleBox.cx).toBeCloseTo(100, 4);
   });
 });
