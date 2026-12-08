@@ -43,4 +43,73 @@ describe('Graph Visualizer Model', () => {
     nodeEl.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     expect(store.getState().ui.selectedNodeId).toBe('https://w3id.org/ro/crate/1.1');
   });
+
+  it('toggles Non-RT links, renders active family legend pills, and supports zoom controls', () => {
+    const store = new AppStore();
+    store.setSeedUri('https://example.org/dataset');
+    store.answerQuestionWithProvenance('q1', 'profile', 'https://w3id.org/ro/crate/1.1', 'HUMAN');
+    store.answerQuestionWithProvenance('q2', 'stylesheet', 'https://example.org/app.css', 'AUTO_LINK_HEADER');
+
+    const panel = createGraphPanel(store);
+    const nonRtBtn = panel.querySelector('#btn-toggle-non-rt') as HTMLButtonElement;
+    expect(nonRtBtn).not.toBeNull();
+    expect(nonRtBtn.textContent).toContain('1');
+
+    nonRtBtn.click();
+    expect(store.getState().ui.showNonRtLinks).toBe(true);
+    expect(panel.querySelector('[data-legend-family="other"]')).not.toBeNull();
+
+    // Family legend filtering
+    const confPill = panel.querySelector('[data-legend-family="conformity"]') as HTMLButtonElement;
+    expect(confPill).not.toBeNull();
+    confPill.click();
+    const activeConfPill = panel.querySelector('[data-legend-family="conformity"]') as HTMLButtonElement;
+    expect(activeConfPill).not.toBeNull();
+    expect(activeConfPill.classList.contains('active')).toBe(true);
+
+    // Zoom buttons
+    expect(panel.querySelector('#btn-zoom-in')).not.toBeNull();
+    expect(panel.querySelector('#btn-zoom-out')).not.toBeNull();
+    expect(panel.querySelector('#btn-zoom-fit')).not.toBeNull();
+  });
+
+  it('applies zoom transforms, shows node hover tooltip, and syncs with theme changes', async () => {
+    const { setTheme } = await import('../src/core/theme/theme');
+    setTheme('dark');
+
+    const store = new AppStore();
+    store.setSeedUri('https://example.org/dataset');
+    store.answerQuestionWithProvenance('q1', 'profile', 'https://w3id.org/ro/crate/1.1', 'HUMAN');
+
+    const panel = createGraphPanel(store);
+    const zoomInBtn = panel.querySelector('#btn-zoom-in') as HTMLButtonElement;
+    const zoomFitBtn = panel.querySelector('#btn-zoom-fit') as HTMLButtonElement;
+    expect(zoomInBtn).not.toBeNull();
+    expect(zoomFitBtn).not.toBeNull();
+
+    zoomInBtn.click();
+    const vpAfterIn = panel.querySelector('#hex-viewport');
+    expect(vpAfterIn?.getAttribute('transform')).toContain('scale(1.200)');
+
+    zoomFitBtn.click();
+    const vpAfterFit = panel.querySelector('#hex-viewport');
+    expect(vpAfterFit?.getAttribute('transform')).toBe('translate(0.0, 0.0) scale(1.000)');
+
+    // Tooltip on node hover
+    const nodeEl = panel.querySelector('[data-node-id="https://w3id.org/ro/crate/1.1"]') as SVGElement;
+    expect(nodeEl).not.toBeNull();
+    nodeEl.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false, clientX: 50, clientY: 60 }));
+    const tooltip = panel.querySelector('.graph-tooltip') as HTMLElement;
+    expect(tooltip).not.toBeNull();
+    expect(tooltip.style.display).toBe('block');
+    expect(tooltip.textContent).toContain('profile');
+    nodeEl.dispatchEvent(new MouseEvent('mouseleave', { bubbles: false }));
+    expect(tooltip.style.display).toBe('none');
+
+    // Theme sync
+    setTheme('light');
+    const styleEl = panel.querySelector('svg style');
+    expect(styleEl?.textContent).toContain('#ffffff');
+    setTheme('dark');
+  });
 });
