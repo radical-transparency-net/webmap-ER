@@ -12,7 +12,7 @@ describe('Graph Visualizer Model', () => {
     const graph = buildGraphModel('https://example.org/data', links);
     expect(graph.nodes.length).toBeGreaterThanOrEqual(2);
     expect(graph.edges.length).toBe(1);
-    expect(graph.edges[0].color).toBe('var(--clinical-emerald)');
+    expect(graph.edges[0].familyKey).toBe('conformity');
   });
 
   it('should default to showMissingLinks = true in AppStore and graph panel', () => {

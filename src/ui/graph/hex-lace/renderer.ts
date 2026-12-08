@@ -1,0 +1,370 @@
+import { HEX_GRID_TOKENS, SURFACE_TOKENS, EDGE_STYLES, LINK_FAMILIES, HexTheme } from './tokens';
+import { STATION_ICONS } from './icons';
+import { Point, fmt, hexToPx, pointyHexVertices } from './lattice';
+import { HexStationNode, HexTransitEdge, HexTopologyLayout } from './topology-layout';
+
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+export interface HexRenderCallbacks {
+  onNodeClick?: (nodeId: string) => void;
+  onNodeHover?: (node: HexStationNode | null, event?: MouseEvent) => void;
+  onEdgeHover?: (edge: HexTransitEdge | null, event?: MouseEvent) => void;
+}
+
+export interface HexRenderOptions {
+  theme?: HexTheme;
+  selectedNodeId?: string | null;
+  activeFamilyFilter?: string | null;
+}
+
+function el(tag: string, attrs: Record<string, string | number> = {}): SVGElement {
+  const node = document.createElementNS(SVG_NS, tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    node.setAttribute(k, String(v));
+  }
+  return node;
+}
+
+function detectTheme(explicit?: HexTheme): HexTheme {
+  if (explicit) return explicit;
+  if (typeof document !== 'undefined' && document.documentElement.getAttribute('data-theme') === 'light') {
+    return 'light';
+  }
+  return 'dark';
+}
+
+function buildCss(theme: HexTheme): string {
+  const surf = SURFACE_TOKENS[theme];
+  const deprecatedCol = LINK_FAMILIES.deprecated[theme];
+  const mono = "'JetBrains Mono', ui-monospace, monospace";
+  const sans = "'Plus Jakarta Sans', system-ui, sans-serif";
+
+  return [
+    `.canvas-bg { fill: ${surf.bg}; }`,
+    `.mesh-line { fill: none; stroke: ${surf.mesh_stroke}; stroke-opacity: ${surf.mesh_opacity}; stroke-width: 0.7; stroke-linecap: round; stroke-linejoin: round; }`,
+    `.mesh-pin { fill: ${surf.mesh_stroke}; fill-opacity: ${surf.mesh_pin_opacity}; }`,
+    `.zone-box { fill: ${surf.zone_fill}; fill-opacity: ${surf.zone_opacities[0]}; stroke: ${surf.zone_fill}; stroke-opacity: ${surf.zone_border_opacity}; stroke-dasharray: 5 4; stroke-width: 1.15; stroke-linejoin: round; }`,
+    `.zone-tag-halo { font-family: ${sans}; font-size: 9.5px; font-weight: 700; letter-spacing: 0.08em; fill: none; stroke: ${surf.halo}; stroke-width: 3.5px; stroke-opacity: 0.75; stroke-linejoin: round; stroke-linecap: round; }`,
+    `.zone-tag { font-family: ${sans}; font-size: 9.5px; font-weight: 700; letter-spacing: 0.08em; fill: ${surf.muted}; }`,
+    `.node-hex { fill: ${surf.node_fill}; stroke: ${surf.node_rim}; stroke-width: 2.1; stroke-linejoin: round; }`,
+    `.node-hex-missing { fill: ${surf.node_fill}; fill-opacity: 0.72; stroke-width: 2.1; stroke-dasharray: 4 3; stroke-linejoin: round; }`,
+    `.node-hex-deprecated { fill: ${surf.node_fill}; stroke: ${deprecatedCol}; stroke-width: 2.1; stroke-dasharray: 4 3; stroke-linejoin: round; }`,
+    `.hub-ring { fill: none; stroke: ${surf.node_rim}; stroke-width: 1.1; stroke-opacity: 0.65; stroke-linejoin: round; }`,
+    `.hub-pin { fill: ${surf.node_rim}; fill-opacity: 0.75; }`,
+    `.icon-stroke { fill: none; stroke: ${surf.node_rim}; stroke-linecap: round; stroke-linejoin: round; }`,
+    `.icon-fill { fill: ${surf.node_rim}; }`,
+    `.uri-label-halo { font-family: ${mono}; font-size: 11px; font-weight: 600; fill: none; stroke: ${surf.halo}; stroke-width: 4.8px; stroke-linejoin: round; stroke-linecap: round; }`,
+    `.uri-label { font-family: ${mono}; font-size: 11px; font-weight: 600; fill: ${surf.ink}; }`,
+    `.rel-label-halo { font-family: ${mono}; font-size: 10px; font-weight: 700; fill: none; stroke: ${surf.halo}; stroke-width: 4.3px; stroke-linejoin: round; stroke-linecap: round; }`,
+    `.rel-label { font-family: ${mono}; font-size: 10px; font-weight: 700; }`,
+    `.node-badge-bg { fill: ${surf.ink}; }`,
+    `.node-badge-text { font-family: ${mono}; font-size: 9px; font-weight: 700; fill: ${surf.node_fill}; text-anchor: middle; }`
+  ].join('\n');
+}
+
+function appendTullegrondMesh(meshLayer: SVGElement, bounds: HexTopologyLayout['bounds']): void {
+  const gridR = HEX_GRID_TOKENS.r;
+  const dx = Math.sqrt(3) * gridR;
+  const dy = 1.5 * gridR;
+  const cMin = Math.floor((bounds.minX - dx) / dx) - 1;
+  const cMax = Math.ceil((bounds.minX + bounds.width + dx) / dx) + 1;
+  const rMin = Math.floor((bounds.minY - dy) / dy) - 1;
+  const rMax = Math.ceil((bounds.minY + bounds.height + dy) / dy) + 1;
+
+  const seen = new Set<string>();
+  const cmds: string[] = [];
+  const pins = new Map<string, Point>();
+
+  const vKey = (p: Point) => `${Math.round(p[0] * 10)},${Math.round(p[1] * 10)}`;
+
+  for (let r = rMin; r <= rMax; r++) {
+    for (let c = cMin; c <= cMax; c++) {
+      const [cx, cy] = hexToPx(c, r, gridR);
+      const verts = pointyHexVertices(cx, cy, gridR);
+      for (let k = 0; k < 6; k++) {
+        const p1 = verts[k];
+        const p2 = verts[(k + 1) % 6];
+        const k1 = vKey(p1);
+        const k2 = vKey(p2);
+        const ek = k1 < k2 ? `${k1}|${k2}` : `${k2}|${k1}`;
+        if (!seen.has(ek)) {
+          seen.add(ek);
+          cmds.push(`M ${fmt(p1[0])} ${fmt(p1[1])} L ${fmt(p2[0])} ${fmt(p2[1])}`);
+          pins.set(k1, p1);
+          pins.set(k2, p2);
+        }
+      }
+    }
+  }
+
+  meshLayer.appendChild(el('path', { class: 'mesh-line', d: cmds.join(' ') }));
+  const pinGroup = el('g');
+  pins.forEach(([vx, vy]) => {
+    pinGroup.appendChild(el('circle', { class: 'mesh-pin', cx: fmt(vx), cy: fmt(vy), r: '1.05' }));
+  });
+  meshLayer.appendChild(pinGroup);
+}
+
+function appendChevrons(
+  parent: SVGElement,
+  spans: Array<[Point, Point]>,
+  color: string,
+  halo: string,
+  scale: number,
+  opacity: number
+): void {
+  const step = HEX_GRID_TOKENS.chevron_step;
+  const d = 'M -4.2 -3.3 L 3.4 0 L -4.2 3.3 L -1.8 0 Z';
+
+  for (const [p0, p1] of spans) {
+    const dx = p1[0] - p0[0];
+    const dy = p1[1] - p0[1];
+    const len = Math.hypot(dx, dy);
+    if (len < 24) continue;
+    const ang = (Math.atan2(dy, dx) * 180) / Math.PI;
+    const count = Math.max(1, Math.floor(len / step));
+    for (let i = 1; i <= count; i++) {
+      const t = i / (count + 1);
+      const cx = p0[0] + t * dx;
+      const cy = p0[1] + t * dy;
+      const g = el('g', {
+        class: 'transit-chevron',
+        transform: `translate(${fmt(cx)}, ${fmt(cy)}) rotate(${fmt(ang)}) scale(${fmt(scale)})`
+      });
+      g.appendChild(el('path', { d, fill: halo, stroke: halo, 'stroke-width': '2.2', 'stroke-linejoin': 'round' }));
+      g.appendChild(el('path', { d, fill: color, opacity: fmt(opacity) }));
+      parent.appendChild(g);
+    }
+  }
+}
+
+export function renderHexLaceGraph(
+  container: HTMLElement,
+  layout: HexTopologyLayout,
+  callbacks: HexRenderCallbacks = {},
+  options: HexRenderOptions = {}
+): SVGSVGElement {
+  container.innerHTML = '';
+  const theme = detectTheme(options.theme);
+  const surf = SURFACE_TOKENS[theme];
+  const filterFam = options.activeFamilyFilter || null;
+  const { minX, minY, width, height } = layout.bounds;
+
+  const svg = el('svg', {
+    width: '100%',
+    height: '100%',
+    viewBox: `${minX} ${minY} ${width} ${height}`,
+    class: 'hex-lace-svg'
+  }) as SVGSVGElement;
+  svg.style.cursor = 'grab';
+
+  const styleEl = el('style');
+  styleEl.textContent = buildCss(theme);
+  svg.appendChild(styleEl);
+
+  const defs = el('defs');
+  const grad = el('radialGradient', { id: 'hex-mesh-fade', cx: '50%', cy: '50%', r: '55%' });
+  grad.appendChild(el('stop', { offset: '0%', 'stop-color': '#ffffff' }));
+  grad.appendChild(el('stop', { offset: '70%', 'stop-color': '#b0b0b0' }));
+  grad.appendChild(el('stop', { offset: '100%', 'stop-color': '#282828' }));
+  defs.appendChild(grad);
+
+  const mask = el('mask', { id: 'hex-mesh-mask' });
+  mask.appendChild(el('rect', { x: minX - 200, y: minY - 200, width: width + 400, height: height + 400, fill: 'url(#hex-mesh-fade)' }));
+  defs.appendChild(mask);
+  svg.appendChild(defs);
+
+  // Viewport group (targeted by pan/zoom transforms)
+  const viewport = el('g', { class: 'hex-viewport', id: 'hex-viewport' });
+
+  // Background fill
+  viewport.appendChild(el('rect', { class: 'canvas-bg', x: minX - 400, y: minY - 400, width: width + 800, height: height + 800 }));
+
+  // L0 — Monochrome Honeycomb Zones
+  const zoneLayer = el('g', { class: 'hex-layer-zones' });
+  for (const z of layout.zones) {
+    const dimmed = filterFam && filterFam !== z.familyKey;
+    const zg = el('g', { 'data-zone-family': z.familyKey, opacity: dimmed ? '0.22' : '1' });
+    const ptsStr = z.points.map(([x, y]) => `${fmt(x)},${fmt(y)}`).join(' ');
+    zg.appendChild(el('polygon', { class: 'zone-box', points: ptsStr }));
+
+    const transform = `translate(${fmt(z.labelPos[0])}, ${fmt(z.labelPos[1])}) rotate(${fmt(z.labelAngle)})`;
+    const haloT = el('text', { class: 'zone-tag-halo', 'text-anchor': z.labelAnchor, transform });
+    haloT.textContent = z.label;
+    const fgT = el('text', { class: 'zone-tag', 'text-anchor': z.labelAnchor, transform });
+    fgT.textContent = z.label;
+    zg.appendChild(haloT);
+    zg.appendChild(fgT);
+    zoneLayer.appendChild(zg);
+  }
+  viewport.appendChild(zoneLayer);
+
+  // L1 — Ghosted Tullegrond Backdrop
+  const meshLayer = el('g', { class: 'hex-layer-mesh', mask: 'url(#hex-mesh-mask)', 'pointer-events': 'none' });
+  appendTullegrondMesh(meshLayer, layout.bounds);
+  viewport.appendChild(meshLayer);
+
+  // L2 — Transit Threads, Chevrons & Docking Beads
+  const edgeLayer = el('g', { class: 'hex-layer-edges' });
+  for (const edge of layout.edges) {
+    const fam = LINK_FAMILIES[edge.familyKey];
+    const color = fam[theme];
+    const st = EDGE_STYLES[edge.style];
+    const dimmed = filterFam && filterFam !== edge.familyKey;
+
+    const eg = el('g', {
+      class: 'transit-edge-group',
+      'data-edge-id': edge.id,
+      'data-rel': edge.rel,
+      opacity: dimmed ? '0.18' : '1'
+    });
+    const pathAttrs: Record<string, string | number> = {
+      class: 'transit-thread',
+      d: edge.pathD,
+      fill: 'none',
+      stroke: color,
+      'stroke-width': st.stroke_width,
+      'stroke-linecap': 'round',
+      'stroke-linejoin': 'round',
+      'stroke-opacity': st.opacity
+    };
+    if (st.dasharray) pathAttrs['stroke-dasharray'] = st.dasharray;
+    const pathEl = el('path', pathAttrs);
+    pathEl.style.cursor = 'pointer';
+    eg.appendChild(pathEl);
+
+    appendChevrons(eg, edge.spans, color, surf.halo, st.chevron_scale, st.opacity);
+
+    eg.appendChild(
+      el('circle', {
+        class: 'dock-bead',
+        cx: fmt(edge.dockPoint[0]),
+        cy: fmt(edge.dockPoint[1]),
+        r: '2.7',
+        fill: color,
+        opacity: fmt(st.opacity)
+      })
+    );
+
+    if (callbacks.onEdgeHover) {
+      eg.addEventListener('mouseenter', e => callbacks.onEdgeHover?.(edge, e as MouseEvent));
+      eg.addEventListener('mouseleave', () => callbacks.onEdgeHover?.(null));
+    }
+    edgeLayer.appendChild(eg);
+  }
+  viewport.appendChild(edgeLayer);
+
+  // L3 — Hexagonal Stations & Glyphs
+  const nodeLayer = el('g', { class: 'hex-layer-nodes' });
+  for (const node of layout.nodes) {
+    const isSelected = !!options.selectedNodeId && (options.selectedNodeId === node.id || (!!node.rel && options.selectedNodeId === `ghost-${node.rel}`));
+    const dimmed = filterFam && !node.isSeed && node.familyKey !== filterFam;
+    const r = node.style === 'hub' ? HEX_GRID_TOKENS.hub_r : HEX_GRID_TOKENS.node_r;
+    const pts = pointyHexVertices(0, 0, r).map(([x, y]) => `${fmt(x)},${fmt(y)}`).join(' ');
+
+    const ng = el('g', {
+      class: `graph-node ${isSelected ? 'selected' : ''}`,
+      'data-node-id': node.id,
+      transform: `translate(${fmt(node.x)}, ${fmt(node.y)})`,
+      opacity: dimmed ? '0.24' : '1'
+    });
+    ng.style.cursor = 'pointer';
+
+    if (isSelected) {
+      const haloR = (node.style === 'hub' ? HEX_GRID_TOKENS.hub_outer_r : r) + 5.5;
+      const haloPts = pointyHexVertices(0, 0, haloR).map(([x, y]) => `${fmt(x)},${fmt(y)}`).join(' ');
+      ng.appendChild(
+        el('polygon', {
+          class: 'node-selected-halo',
+          points: haloPts,
+          fill: 'none',
+          stroke: node.isGhost ? LINK_FAMILIES.structure[theme] : LINK_FAMILIES.conformity[theme],
+          'stroke-width': '2.4',
+          'stroke-dasharray': '4 2'
+        })
+      );
+    }
+
+    if (node.style === 'hub') {
+      const outerVerts = pointyHexVertices(0, 0, HEX_GRID_TOKENS.hub_outer_r);
+      ng.appendChild(el('polygon', { class: 'hub-ring', points: outerVerts.map(([x, y]) => `${fmt(x)},${fmt(y)}`).join(' ') }));
+      outerVerts.forEach(([px, py]) => {
+        ng.appendChild(el('circle', { class: 'hub-pin', cx: fmt(px), cy: fmt(py), r: '1.6' }));
+      });
+    }
+
+    const hexAttrs: Record<string, string> = { points: pts };
+    if (node.style === 'missing') {
+      const famColor = node.familyKey !== 'hub' ? LINK_FAMILIES[node.familyKey][theme] : surf.node_rim;
+      hexAttrs.class = 'node-hex-missing';
+      hexAttrs.stroke = famColor;
+    } else if (node.style === 'deprecated') {
+      hexAttrs.class = 'node-hex-deprecated';
+    } else {
+      hexAttrs.class = 'node-hex';
+    }
+    ng.appendChild(el('polygon', hexAttrs));
+
+    const iconGroup = el('g', { opacity: node.style === 'missing' ? '0.55' : node.style === 'deprecated' ? '0.46' : '1' });
+    iconGroup.innerHTML = STATION_ICONS[node.stationType] || STATION_ICONS.resource;
+    ng.appendChild(iconGroup);
+
+    if (node.badge) {
+      const bg = el('g', { transform: `translate(${fmt(r * 0.72)}, ${fmt(-r * 0.72)})` });
+      bg.appendChild(el('rect', { class: 'node-badge-bg', x: '-6', y: '-6', width: '12', height: '12', rx: '6' }));
+      const bt = el('text', { class: 'node-badge-text', x: '0', y: '3.2' });
+      bt.textContent = node.badge;
+      bg.appendChild(bt);
+      ng.appendChild(bg);
+    }
+
+    ng.addEventListener('click', () => callbacks.onNodeClick?.(node.id));
+    if (callbacks.onNodeHover) {
+      ng.addEventListener('mouseenter', e => callbacks.onNodeHover?.(node, e as MouseEvent));
+      ng.addEventListener('mouseleave', () => callbacks.onNodeHover?.(null));
+    }
+
+    nodeLayer.appendChild(ng);
+  }
+  viewport.appendChild(nodeLayer);
+
+  // L4 — Haloed Labels
+  const labelLayer = el('g', { class: 'hex-layer-labels', 'pointer-events': 'none' });
+  for (const edge of layout.edges) {
+    const fam = LINK_FAMILIES[edge.familyKey];
+    const color = fam[theme];
+    const st = EDGE_STYLES[edge.style];
+    const dimmed = filterFam && filterFam !== edge.familyKey;
+    const transform = `translate(${fmt(edge.labelPos[0])}, ${fmt(edge.labelPos[1])}) rotate(${fmt(edge.labelAngle)})`;
+
+    const lg = el('g', { opacity: dimmed ? '0.2' : fmt(st.label_opacity) });
+    const hTxt = el('text', { class: 'rel-label-halo', 'text-anchor': 'middle', transform });
+    hTxt.textContent = edge.labelText;
+    const fTxt = el('text', { class: 'rel-label', 'text-anchor': 'middle', fill: color, transform });
+    fTxt.textContent = edge.labelText;
+    lg.appendChild(hTxt);
+    lg.appendChild(fTxt);
+    labelLayer.appendChild(lg);
+  }
+
+  for (const node of layout.nodes) {
+    const dimmed = filterFam && !node.isSeed && node.familyKey !== filterFam;
+    const lx = node.x + node.labelOffset[0];
+    const ly = node.y + node.labelOffset[1];
+    const display = node.label.length > 26 ? node.label.slice(0, 24) + '…' : node.label;
+
+    const lg = el('g', { opacity: dimmed ? '0.24' : '1' });
+    const hTxt = el('text', { class: 'uri-label-halo', x: fmt(lx), y: fmt(ly), 'text-anchor': node.labelAnchor });
+    hTxt.textContent = display;
+    const fTxt = el('text', { class: 'uri-label', x: fmt(lx), y: fmt(ly), 'text-anchor': node.labelAnchor });
+    fTxt.textContent = display;
+    lg.appendChild(hTxt);
+    lg.appendChild(fTxt);
+    labelLayer.appendChild(lg);
+  }
+  viewport.appendChild(labelLayer);
+
+  svg.appendChild(viewport);
+  container.appendChild(svg);
+  return svg;
+}
