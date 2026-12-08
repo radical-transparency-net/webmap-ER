@@ -161,4 +161,90 @@ describe('Deterministic Condensed Session Fragment Sharing', () => {
     expect(recipientStore.getState().intakeSummary?.recommendedPatternId).toBe('PT-06');
     expect(recipientStore.getState().ui.showIntakeReview).toBe(true);
   });
+
+  it('persists deducedPatternId across snapshot/fragment round-trips and all AppStore entrypoints after switching activePatternId', async () => {
+    const store = new AppStore();
+    store.setSeedUri('https://example.org/dataset');
+    store.setIntakeSummary({
+      recommendedPatternId: 'PT-01',
+      confidence: 'high',
+      scorePercent: 90,
+      rationale: 'Diagnosed PT-01',
+      skippedCount: 0,
+      totalCount: 1,
+      auditLog: []
+    });
+    store.setActivePatternId('PT-09');
+
+    expect(store.getState().intakeSummary?.deducedPatternId).toBe('PT-01');
+    expect(store.getState().intakeSummary?.recommendedPatternId).toBe('PT-09');
+
+    const snapshot = stateToSnapshot(store.getState());
+    expect(snapshot.is?.p).toBe('PT-09');
+    expect(snapshot.is?.d).toBe('PT-01');
+
+    const fragment = await encodeSessionToFragment(store.getState());
+    const restored = await decodeFragmentToState(fragment);
+    expect(restored).not.toBeNull();
+    expect(restored?.intakeSummary?.deducedPatternId).toBe('PT-01');
+    expect(restored?.intakeSummary?.recommendedPatternId).toBe('PT-09');
+
+    const ctorStore = new AppStore(restored!);
+    expect(ctorStore.getState().intakeSummary?.deducedPatternId).toBe('PT-01');
+    expect(ctorStore.getState().intakeSummary?.recommendedPatternId).toBe('PT-09');
+
+    const sessionStore = new AppStore();
+    sessionStore.restoreSession(restored!);
+    expect(sessionStore.getState().intakeSummary?.deducedPatternId).toBe('PT-01');
+    expect(sessionStore.getState().intakeSummary?.recommendedPatternId).toBe('PT-09');
+
+    // Legacy snapshot without `d` falls back to `p` and normalizes across constructor/setActivePatternId/restoreSession
+    const legacySnapshot: SessionSnapshot = {
+      v: 1,
+      u: 'https://example.org/legacy-deduced',
+      p: 'PT-01',
+      l: [],
+      pr: [],
+      is: {
+        p: 'PT-01',
+        c: 'medium',
+        s: 70,
+        k: 0,
+        t: 1,
+        a: []
+      }
+    };
+    const legacyRestored = snapshotToState(legacySnapshot);
+    expect(legacyRestored.intakeSummary?.deducedPatternId).toBe('PT-01');
+
+    const directCtorStore = new AppStore({
+      intakeSummary: {
+        recommendedPatternId: 'PT-01',
+        confidence: 'medium',
+        scorePercent: 70,
+        rationale: 'Direct ctor',
+        skippedCount: 0,
+        totalCount: 1,
+        auditLog: []
+      }
+    });
+    expect(directCtorStore.getState().intakeSummary?.deducedPatternId).toBe('PT-01');
+    directCtorStore.setActivePatternId('PT-09');
+    expect(directCtorStore.getState().intakeSummary?.deducedPatternId).toBe('PT-01');
+    expect(directCtorStore.getState().intakeSummary?.recommendedPatternId).toBe('PT-09');
+
+    const directRestoreStore = new AppStore();
+    directRestoreStore.restoreSession({
+      intakeSummary: {
+        recommendedPatternId: 'PT-04',
+        confidence: 'medium',
+        scorePercent: 60,
+        rationale: 'Direct restore',
+        skippedCount: 0,
+        totalCount: 1,
+        auditLog: []
+      }
+    });
+    expect(directRestoreStore.getState().intakeSummary?.deducedPatternId).toBe('PT-04');
+  });
 });

@@ -47,6 +47,14 @@ export interface AppState {
   };
 }
 
+function normalizeIntakeSummary(summary?: IntakeSummaryState): IntakeSummaryState | undefined {
+  if (!summary) return undefined;
+  return {
+    ...summary,
+    deducedPatternId: summary.deducedPatternId ?? summary.recommendedPatternId
+  };
+}
+
 export class AppStore {
   private state: AppState;
   private listeners: Array<(state: AppState) => void> = [];
@@ -61,6 +69,7 @@ export class AppStore {
       history: [],
       provenanceHistory: [],
       ...initialState,
+      intakeSummary: normalizeIntakeSummary(initialState?.intakeSummary),
       ui: {
         viewMode: 'balanced',
         activeQuestionIndex: 0,
@@ -282,9 +291,7 @@ export class AppStore {
   }
 
   public setIntakeSummary(summary: IntakeSummaryState | undefined): void {
-    this.state.intakeSummary = summary
-      ? { ...summary, deducedPatternId: summary.deducedPatternId ?? summary.recommendedPatternId }
-      : undefined;
+    this.state.intakeSummary = normalizeIntakeSummary(summary);
     this.notify();
   }
 
@@ -310,7 +317,8 @@ export class AppStore {
     this.state.history.push(event);
 
     if (this.state.intakeSummary) {
-      this.state.intakeSummary.recommendedPatternId = patternId;
+      this.state.intakeSummary = normalizeIntakeSummary(this.state.intakeSummary);
+      this.state.intakeSummary!.recommendedPatternId = patternId;
     }
 
     const prov: RelationProvenance = {
@@ -405,7 +413,10 @@ export class AppStore {
       },
       links: partialState.links ? [...partialState.links] : this.state.links,
       provenanceHistory: partialState.provenanceHistory ? [...partialState.provenanceHistory] : this.state.provenanceHistory,
-      intakeSummary: partialState.intakeSummary !== undefined ? partialState.intakeSummary : this.state.intakeSummary
+      intakeSummary:
+        partialState.intakeSummary !== undefined
+          ? normalizeIntakeSummary(partialState.intakeSummary)
+          : this.state.intakeSummary
     };
     this.notify();
   }

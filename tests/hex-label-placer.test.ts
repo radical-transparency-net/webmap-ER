@@ -403,14 +403,7 @@ describe('Hex-Lace Collision-Free Label Placer', () => {
   });
 });
 
-function assertZeroOverlaps(seedUri: string, links: DiscoveredLink[], showMissingLinks = true, showNonRtLinks = false) {
-  const report = evaluateHealthAndGaps(seedUri, links);
-  const layout = buildHexTopologyLayout(seedUri, links, {
-    showMissingLinks,
-    showNonRtLinks,
-    report
-  });
-
+function assertLayoutZeroOverlaps(layout: ReturnType<typeof buildHexTopologyLayout>) {
   const boxes = layout.labelBoxes.map(b => b.box);
   for (let i = 0; i < boxes.length; i++) {
     for (let j = i + 1; j < boxes.length; j++) {
@@ -422,6 +415,16 @@ function assertZeroOverlaps(seedUri: string, links: DiscoveredLink[], showMissin
       expect(obbIntersects(boxes[i], hexObs, 0)).toBe(false);
     }
   }
+}
+
+function assertZeroOverlaps(seedUri: string, links: DiscoveredLink[], showMissingLinks = true, showNonRtLinks = false) {
+  const report = evaluateHealthAndGaps(seedUri, links);
+  const layout = buildHexTopologyLayout(seedUri, links, {
+    showMissingLinks,
+    showNonRtLinks,
+    report
+  });
+  assertLayoutZeroOverlaps(layout);
 }
 
 function convexPolygonsOverlap(polyA: Point[], polyB: Point[]): boolean {
@@ -457,6 +460,17 @@ function convexPolygonsOverlap(polyA: Point[], polyB: Point[]): boolean {
   return true;
 }
 
+function assertLayoutZonesDisjoint(zones: ReturnType<typeof buildHexTopologyLayout>['zones']) {
+  for (let i = 0; i < zones.length; i++) {
+    for (let j = i + 1; j < zones.length; j++) {
+      expect(
+        convexPolygonsOverlap(zones[i].points, zones[j].points),
+        `Zones ${zones[i].patternKey} and ${zones[j].patternKey} overlap`
+      ).toBe(false);
+    }
+  }
+}
+
 function assertZonesDisjoint(seedUri: string, links: DiscoveredLink[], showMissingLinks = true, showNonRtLinks = false) {
   const report = evaluateHealthAndGaps(seedUri, links);
   const layout = buildHexTopologyLayout(seedUri, links, {
@@ -464,14 +478,7 @@ function assertZonesDisjoint(seedUri: string, links: DiscoveredLink[], showMissi
     showNonRtLinks,
     report
   });
-  for (let i = 0; i < layout.zones.length; i++) {
-    for (let j = i + 1; j < layout.zones.length; j++) {
-      expect(
-        convexPolygonsOverlap(layout.zones[i].points, layout.zones[j].points),
-        `Zones ${layout.zones[i].patternKey} and ${layout.zones[j].patternKey} overlap`
-      ).toBe(false);
-    }
-  }
+  assertLayoutZonesDisjoint(layout.zones);
 }
 
 describe('Hex-Lace Zero-Overlap Invariant Across Real Scenarios', () => {
@@ -553,5 +560,48 @@ describe('Hex-Lace Zero-Overlap Invariant Across Real Scenarios', () => {
       { target: 'https://example.org/shared-doc', rel: 'describedby', source: 'link-header' },
       { target: 'https://example.org/other-meta', rel: 'cite-as', source: 'link-header' }
     ], false, false);
+  });
+
+  it('enforces zero overlaps and disjoint zones under 10 populated subgroups with 12-target PT-01 fanout and overflow fanout', () => {
+    const seed = 'https://example.org/overflow-high-fanout';
+    const pt01Fanout: DiscoveredLink[] = Array.from({ length: 12 }, (_, i) => ({
+      target: i === 0 ? 'https://w3id.org/ro/crate/1.1' : `https://example.org/profile-spec-${i + 1}`,
+      rel: 'profile',
+      source: 'link-header' as const
+    }));
+    const pt01Parts: DiscoveredLink[] = Array.from({ length: 6 }, (_, i) => ({
+      target: `https://example.org/part-prof-${i + 1}`,
+      rel: 'http://schema.org/hasPart',
+      anchor: `https://example.org/profile-spec-${i + 7}`,
+      source: 'linkset' as const
+    }));
+    const pt09Fanout: DiscoveredLink[] = Array.from({ length: 6 }, (_, i) => ({
+      target: `https://example.org/v${i + 2}`,
+      rel: 'latest-version',
+      source: 'link-header' as const
+    }));
+    const links: DiscoveredLink[] = [
+      ...pt01Fanout,
+      ...pt01Parts,
+      { target: 'https://example.org/all.ttl', rel: 'alternate', source: 'link-header' },
+      { target: 'https://example.org/meta.jsonld', rel: 'describedby', source: 'link-header' },
+      { target: 'https://example.org/openapi.json', rel: 'service-desc', source: 'link-header' },
+      { target: 'https://example.org/sitemap.xml', rel: 'sitemap', source: 'sitemap-xml' },
+      { target: 'https://example.org/item/1', rel: 'item', source: 'linkset' },
+      { target: 'https://example.org/linkset.json', rel: 'linkset', source: 'link-header' },
+      ...pt09Fanout,
+      { target: 'https://example.org/app.css', rel: 'stylesheet', source: 'html-link' }
+    ];
+
+    const report = evaluateHealthAndGaps(seed, links);
+    const layout = buildHexTopologyLayout(seed, links, {
+      showMissingLinks: true,
+      showNonRtLinks: true,
+      report
+    });
+    expect(layout.zones).toHaveLength(10);
+
+    assertLayoutZeroOverlaps(layout);
+    assertLayoutZonesDisjoint(layout.zones);
   });
 });

@@ -3,6 +3,7 @@ import type { DiscoveredLink } from '../wrx/types';
 
 export interface CondensedIntakeSummary {
   p: string; // recommendedPatternId
+  d?: string; // deducedPatternId
   c: 'high' | 'medium' | 'low'; // confidence
   s: number; // scorePercent
   k: number; // skippedCount
@@ -57,6 +58,7 @@ export function stateToSnapshot(state: AppState): SessionSnapshot {
   if (state.intakeSummary) {
     condensedIntake = {
       p: state.intakeSummary.recommendedPatternId,
+      d: state.intakeSummary.deducedPatternId ?? state.intakeSummary.recommendedPatternId,
       c: state.intakeSummary.confidence,
       s: state.intakeSummary.scorePercent,
       k: state.intakeSummary.skippedCount,
@@ -106,6 +108,7 @@ export function snapshotToState(snapshot: SessionSnapshot): Partial<AppState> {
   if (snapshot.is) {
     intakeSummary = {
       recommendedPatternId: snapshot.is.p,
+      deducedPatternId: snapshot.is.d ?? snapshot.is.p,
       confidence: snapshot.is.c,
       scorePercent: snapshot.is.s,
       rationale: `Restored session intake audit (${snapshot.is.p})`,

@@ -417,8 +417,18 @@ export function obbCorners(box: OrientedBox): [Point, Point, Point, Point] {
 
 /** Test intersection between two 2D `OrientedBox` bounds via 4-axis SAT projection. */
 export function obbIntersects(a: OrientedBox, b: OrientedBox, pad = 2): boolean {
-  const aPadded: OrientedBox = { ...a, halfW: a.halfW + pad * 0.5, halfH: a.halfH + pad * 0.5 };
-  const bPadded: OrientedBox = { ...b, halfW: b.halfW + pad * 0.5, halfH: b.halfH + pad * 0.5 };
+  const halfPad = pad * 0.5;
+  const rBound =
+    Math.abs(a.halfW + halfPad) +
+    Math.abs(a.halfH + halfPad) +
+    Math.abs(b.halfW + halfPad) +
+    Math.abs(b.halfH + halfPad);
+  const dx = a.cx - b.cx;
+  const dy = a.cy - b.cy;
+  if (dx * dx + dy * dy > rBound * rBound) return false;
+
+  const aPadded: OrientedBox = { ...a, halfW: a.halfW + halfPad, halfH: a.halfH + halfPad };
+  const bPadded: OrientedBox = { ...b, halfW: b.halfW + halfPad, halfH: b.halfH + halfPad };
   const ca = obbCorners(aPadded);
   const cb = obbCorners(bPadded);
 

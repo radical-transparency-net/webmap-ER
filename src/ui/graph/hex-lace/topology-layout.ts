@@ -452,6 +452,24 @@ export function buildHexTopologyLayout(
               ? 19
               : 14;
 
+  const interZoneMinDist = 2.4 * dx;
+  const intraZoneMinDist = 1.45 * dx;
+
+  function minSameSectorProjection(dir: CompassDir, ownerPatternKey: PatternGroupKey): number {
+    const rayRad = (DIR_BEARING_DEG[dir] * Math.PI) / 180;
+    const ux = Math.cos(rayRad);
+    const uy = Math.sin(rayRad);
+    let minProj = Number.NEGATIVE_INFINITY;
+    for (const [k, pts] of zoneMembers.entries()) {
+      if (k === ownerPatternKey || patternSector.get(k) !== dir) continue;
+      for (const [zx, zy] of pts) {
+        const needed = zx * ux + zy * uy + interZoneMinDist;
+        if (needed > minProj) minProj = needed;
+      }
+    }
+    return minProj;
+  }
+
   function reserveCell(
     startCol: number,
     startRow: number,
@@ -461,58 +479,95 @@ export function buildHexTopologyLayout(
     enforceWedgeHalfDeg?: number
   ): [number, number] {
     const perp = perpCompassStep(dir);
-    const lateralSteps = [0, 1, -1, 2, -2, 3, -3, 4, -4];
     const rayBearing = DIR_BEARING_DEG[dir];
-    const interZoneMinDist = 2.4 * dx;
-    const intraZoneMinDist = 1.45 * dx;
+    const rayRad = (rayBearing * Math.PI) / 180;
+    const ux = Math.cos(rayRad);
+    const uy = Math.sin(rayRad);
+    const minSameDirProj = minSameSectorProjection(dir, ownerPatternKey);
 
-    for (let ring = 0; ring < 14; ring++) {
-      const dist = preferredRadius + ring;
-      for (const lat of lateralSteps) {
-        let [c, r] = stepCompass(startCol, startRow, dir, dist);
-        if (lat !== 0) {
-          [c, r] = stepCompass(c, r, perp, lat);
-        }
-        const key = `${Math.round(c * 10)},${Math.round(r * 10)}`;
-        if (occupied.has(key)) continue;
+    const cellKey = (c: number, r: number): string =>
+      `${Math.round(c * 10)},${Math.round(r * 10)}`;
 
-        const [px, py] = hexToPx(c, r, gridR);
+    const isCellValid = (
+      c: number,
+      r: number,
+      enforceWedge: boolean,
+      checkIntra: boolean
+    ): boolean => {
+      if (occupied.has(cellKey(c, r))) return false;
+      const [px, py] = hexToPx(c, r, gridR);
+      if (px * ux + py * uy < minSameDirProj) return false;
 
-        if (enforceWedgeHalfDeg !== undefined) {
-          const ptBearing = (Math.atan2(py, px) * 180) / Math.PI;
-          const diff = ((ptBearing - rayBearing + 540) % 360) - 180;
-          if (Math.abs(diff) > enforceWedgeHalfDeg) continue;
-        }
+      if (enforceWedge && enforceWedgeHalfDeg !== undefined) {
+        const ptBearing = (Math.atan2(py, px) * 180) / Math.PI;
+        const diff = ((ptBearing - rayBearing + 540) % 360) - 180;
+        if (Math.abs(diff) > enforceWedgeHalfDeg) return false;
+      }
 
-        let tooClose = false;
-        for (const [k, pts] of zoneMembers.entries()) {
-          const minDist = k === ownerPatternKey ? intraZoneMinDist : interZoneMinDist;
-          for (const [zx, zy] of pts) {
-            if (Math.hypot(px - zx, py - zy) < minDist) {
-              tooClose = true;
-              break;
-            }
+      for (const [k, pts] of zoneMembers.entries()) {
+        if (k === ownerPatternKey && !checkIntra) continue;
+        const minDist = k === ownerPatternKey ? intraZoneMinDist : interZoneMinDist;
+        for (const [zx, zy] of pts) {
+          if (Math.hypot(px - zx, py - zy) < minDist) {
+            return false;
           }
-          if (tooClose) break;
         }
-        if (tooClose) continue;
+      }
+      return true;
+    };
 
-        occupied.add(key);
-        return [c, r];
+    const claim = (c: number, r: number): [number, number] => {
+      occupied.add(cellKey(c, r));
+      return [c, r];
+    };
+
+    const findAlongRay = (
+      maxRing: number,
+      enforceWedge: boolean,
+      checkIntra: boolean
+    ): [number, number] | null => {
+      for (let ring = 0; ring <= maxRing; ring++) {
+        const [fc, fr] = stepCompass(startCol, startRow, dir, preferredRadius + ring);
+        if (isCellValid(fc, fr, enforceWedge, checkIntra)) {
+          return claim(fc, fr);
+        }
+      }
+      return null;
+    };
+
+    for (let ring = 0; ring <= 35; ring++) {
+      const dist = preferredRadius + ring;
+      const [baseC, baseR] = stepCompass(startCol, startRow, dir, dist);
+      const maxLat = Math.min(10, Math.floor(dist * 0.4) + 2);
+      const lateralSteps: number[] = [0];
+      for (let s = 1; s <= maxLat; s++) {
+        lateralSteps.push(s, -s);
+      }
+      for (const lat of lateralSteps) {
+        const [c, r] = lat === 0 ? [baseC, baseR] : stepCompass(baseC, baseR, perp, lat);
+        if (isCellValid(c, r, true, true)) {
+          return claim(c, r);
+        }
       }
     }
 
-    for (let extra = 14; extra < 40; extra++) {
+    // Fallback pass 1: relax intra-zone spacing while enforcing inter-zone clearance + wedge cone
+    const pass1 = findAlongRay(55, true, false);
+    if (pass1) return pass1;
+
+    // Fallback pass 2: relax wedge cone while still strictly enforcing inter-zone clearance
+    const pass2 = findAlongRay(65, false, false);
+    if (pass2) return pass2;
+
+    // Last resort: pick first unoccupied cell outward along dir
+    for (let extra = 0; extra <= 80; extra++) {
       const [fc, fr] = stepCompass(startCol, startRow, dir, preferredRadius + extra);
-      const key = `${Math.round(fc * 10)},${Math.round(fr * 10)}`;
-      if (!occupied.has(key)) {
-        occupied.add(key);
-        return [fc, fr];
+      if (!occupied.has(cellKey(fc, fr))) {
+        return claim(fc, fr);
       }
     }
-    const [fc, fr] = stepCompass(startCol, startRow, dir, preferredRadius + 40);
-    occupied.add(`${Math.round(fc * 10)},${Math.round(fr * 10)}`);
-    return [fc, fr];
+    const [fc, fr] = stepCompass(startCol, startRow, dir, preferredRadius + 81);
+    return claim(fc, fr);
   }
 
   // 6 & 7. Place direct target nodes and multi-hop anchor chains in two waves:
@@ -524,7 +579,12 @@ export function buildHexTopologyLayout(
   function placeDirectPattern(pk: PatternGroupKey, patIdx: number): void {
     const items = patternBuckets.get(pk) || [];
     const dir = patternSector.get(pk) || 'E';
-    const baseDist = patIdx >= 6 ? (dir === 'N' || dir === 'S' ? 5 : 9) : 4;
+    const stepPx = dir === 'N' || dir === 'S' ? 3 * gridR : dx;
+    const minProj = minSameSectorProjection(dir, pk);
+    let baseDist = patIdx >= 6 ? (dir === 'N' || dir === 'S' ? 5 : 9) : 4;
+    if (Number.isFinite(minProj)) {
+      baseDist = Math.max(baseDist, Math.ceil(minProj / stepPx));
+    }
     const pts: Point[] = [];
     zoneMembers.set(pk, pts);
 
