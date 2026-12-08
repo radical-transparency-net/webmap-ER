@@ -286,8 +286,6 @@ export function buildHexTopologyLayout(
   const directItems = pending.filter(p => p.sourceId === rootId);
   const hopItems = pending.filter(p => p.sourceId !== rootId);
 
-  // If a hop's sourceId isn't reachable from rootId directly, re-parent safely to rootId
-  const directTargets = new Set(directItems.map(d => d.targetId));
   const familyBuckets = new Map<LinkFamilyKey, PendingItem[]>();
 
   function addToBucket(item: PendingItem, famKey: LinkFamilyKey) {
@@ -300,17 +298,38 @@ export function buildHexTopologyLayout(
     addToBucket(item, item.familyKey);
   }
 
-  // Find root family for multi-hop items so they stay in their ancestor's sector
-  const hopQueue = [...hopItems];
-  let safety = 0;
-  while (hopQueue.length > 0 && safety < hopItems.length * 3 + 10) {
-    safety++;
-    const item = hopQueue.shift()!;
-    if (!directTargets.has(item.sourceId) && !pending.some(p => p.targetId === item.sourceId)) {
-      item.sourceId = rootId;
-      directTargets.add(item.targetId);
-      addToBucket(item, item.familyKey);
+  // Ensure every non-self-loop pending item is reachable from rootId;
+  // promote unreachable anchor heads to rootId so isolated chains/cycles render cleanly.
+  function computeReachableFromRoot(): Set<string> {
+    const adj = new Map<string, string[]>();
+    for (const item of pending) {
+      const list = adj.get(item.sourceId) || [];
+      list.push(item.targetId);
+      adj.set(item.sourceId, list);
     }
+    const visited = new Set<string>([rootId]);
+    const queue: string[] = [rootId];
+    while (queue.length > 0) {
+      const curr = queue.shift()!;
+      for (const nxt of adj.get(curr) || []) {
+        if (!visited.has(nxt)) {
+          visited.add(nxt);
+          queue.push(nxt);
+        }
+      }
+    }
+    return visited;
+  }
+
+  let reachable = computeReachableFromRoot();
+  while (true) {
+    const idx = hopItems.findIndex(it => !reachable.has(it.sourceId));
+    if (idx === -1) break;
+    const [promoted] = hopItems.splice(idx, 1);
+    promoted.sourceId = rootId;
+    directItems.push(promoted);
+    addToBucket(promoted, promoted.familyKey);
+    reachable = computeReachableFromRoot();
   }
 
   // Only populated families get sectors & zones
@@ -460,11 +479,12 @@ export function buildHexTopologyLayout(
     }
   }
 
-  // 8. Route edges & bundle parallel corridors
+  // 8. Route edges & bundle parallel corridors (canonical undirected pairing prevents bidirectional overlap)
   const pairGroups = new Map<string, PendingItem[]>();
   for (const it of pending) {
     if (!nodeMap.has(it.sourceId) || !nodeMap.has(it.targetId)) continue;
-    const key = `${it.sourceId}-->${it.targetId}`;
+    const [a, b] = [it.sourceId, it.targetId].sort();
+    const key = `${a}<->${b}`;
     const arr = pairGroups.get(key) || [];
     arr.push(it);
     pairGroups.set(key, arr);
@@ -477,7 +497,8 @@ export function buildHexTopologyLayout(
       const src = nodeMap.get(it.sourceId)!;
       const tgt = nodeMap.get(it.targetId)!;
       const laneMult = slots[idx] ?? 0;
-      const laneOffset = laneMult * HEX_GRID_TOKENS.lane_step;
+      const orientedMult = it.sourceId <= it.targetId ? laneMult : -laneMult;
+      const laneOffset = orientedMult * HEX_GRID_TOKENS.lane_step;
       const srcR = src.style === 'hub' ? HEX_GRID_TOKENS.hub_outer_r : HEX_GRID_TOKENS.node_r;
       const tgtR = tgt.style === 'hub' ? HEX_GRID_TOKENS.hub_outer_r : HEX_GRID_TOKENS.node_r;
 
@@ -495,7 +516,7 @@ export function buildHexTopologyLayout(
       const slen = Math.hypot(sdx, sdy) || 1;
       const nx = -sdy / slen;
       const ny = sdx / slen;
-      const perpSign = idx % 2 === 0 ? -1 : 1;
+      const perpSign = laneOffset !== 0 ? Math.sign(laneOffset) : (idx % 2 === 0 ? -1 : 1);
 
       const relDisplay = it.rel.startsWith('http') ? formatUriLabel(it.rel) : it.rel;
       edges.push({
@@ -545,8 +566,14 @@ export function buildHexTopologyLayout(
     });
   });
 
-  // 10. Summarize active families
-  const activeFamilies: HexFamilySummary[] = populatedKeys.map(fk => {
+  // 10. Summarize active families across all routed edges
+  const summaryKeys: LinkFamilyKey[] = [...populatedKeys];
+  for (const e of edges) {
+    if (!summaryKeys.includes(e.familyKey)) {
+      summaryKeys.push(e.familyKey);
+    }
+  }
+  const activeFamilies: HexFamilySummary[] = summaryKeys.map(fk => {
     const famEdges = edges.filter(e => e.familyKey === fk);
     const missingCount = famEdges.filter(e => e.style === 'inferred').length;
     return {

@@ -81,4 +81,96 @@ describe('Hex-Lace Dynamic Topology Layout', () => {
     expect(ghostProfile?.familyKey).toBe('conformity');
     expect(layout.zones.some(z => z.familyKey === 'conformity')).toBe(true);
   });
+
+  it('promotes disconnected anchor cycles so nodes and edges remain reachable without infinite loops', () => {
+    const links: DiscoveredLink[] = [
+      { target: 'https://example.org/a', rel: 'describedby', anchor: 'https://example.org/b', source: 'linkset' },
+      { target: 'https://example.org/b', rel: 'describes', anchor: 'https://example.org/a', source: 'linkset' }
+    ];
+    const layout = buildHexTopologyLayout('https://example.org/ds', links, { showMissingLinks: false });
+
+    expect(layout.nodes.some(n => n.id === 'https://example.org/a')).toBe(true);
+    expect(layout.nodes.some(n => n.id === 'https://example.org/b')).toBe(true);
+    expect(layout.edges).toHaveLength(2);
+  });
+
+  it('caps multi-hop anchor chains at maxDepth = 3 and omits depth-4 nodes', () => {
+    const links: DiscoveredLink[] = [
+      { target: 'https://example.org/d1', rel: 'profile', source: 'link-header' },
+      { target: 'https://example.org/d2', rel: 'http://schema.org/hasPart', anchor: 'https://example.org/d1', source: 'linkset' },
+      { target: 'https://example.org/d3', rel: 'http://schema.org/hasPart', anchor: 'https://example.org/d2', source: 'linkset' },
+      { target: 'https://example.org/d4', rel: 'http://schema.org/hasPart', anchor: 'https://example.org/d3', source: 'linkset' }
+    ];
+    const layout = buildHexTopologyLayout('https://example.org/ds', links, { showMissingLinks: false });
+
+    expect(layout.nodes.some(n => n.id === 'https://example.org/d1')).toBe(true);
+    expect(layout.nodes.some(n => n.id === 'https://example.org/d2')).toBe(true);
+    expect(layout.nodes.some(n => n.id === 'https://example.org/d3')).toBe(true);
+    expect(layout.nodes.some(n => n.id === 'https://example.org/d4')).toBe(false);
+    expect(layout.edges).toHaveLength(3);
+  });
+
+  it('separates bidirectional edges onto opposite sides of the centerline with distinct spans and labelPos', () => {
+    const seed = 'https://example.org/ds';
+    const meta = 'https://example.org/meta';
+    const links: DiscoveredLink[] = [
+      { target: meta, rel: 'describedby', source: 'link-header' },
+      { target: seed, rel: 'describes', anchor: meta, source: 'linkset' }
+    ];
+    const layout = buildHexTopologyLayout(seed, links, { showMissingLinks: false });
+
+    expect(layout.edges).toHaveLength(2);
+    const eForward = layout.edges.find(e => e.source === seed && e.target === meta)!;
+    const eReverse = layout.edges.find(e => e.source === meta && e.target === seed)!;
+    expect(eForward).toBeDefined();
+    expect(eReverse).toBeDefined();
+
+    // Midpoints of spans must sit on opposite sides of the centerline (distinct coordinates)
+    const mid = (span: [[number, number], [number, number]]) => [
+      0.5 * (span[0][0] + span[1][0]),
+      0.5 * (span[0][1] + span[1][1])
+    ];
+    const m1 = mid(eForward.spans[0]);
+    const m2 = mid(eReverse.spans[0]);
+    expect(Math.hypot(m1[0] - m2[0], m1[1] - m2[1])).toBeGreaterThan(10);
+
+    // Label positions must be well-separated
+    expect(
+      Math.hypot(eForward.labelPos[0] - eReverse.labelPos[0], eForward.labelPos[1] - eReverse.labelPos[1])
+    ).toBeGreaterThan(10);
+  });
+
+  it('applies transport/deprecated styles, attaches provenanceHistory, and summarizes all edge families', () => {
+    const links: DiscoveredLink[] = [
+      { target: 'https://example.org/sitemap.xml', rel: 'sitemap', source: 'sitemap-xml' },
+      { target: 'https://example.org/old', rel: 'deprecated', source: 'html-link' },
+      { target: 'https://doi.org/10.14284/99', rel: 'cite-as', anchor: 'https://example.org/old', source: 'linkset' }
+    ];
+    const layout = buildHexTopologyLayout('https://example.org/ds', links, {
+      showMissingLinks: false,
+      provenanceHistory: [
+        {
+          rel: 'sitemap',
+          targetUri: 'https://example.org/sitemap.xml',
+          source: 'sitemap-probe',
+          timestamp: 1000
+        }
+      ]
+    });
+
+    const sitemapEdge = layout.edges.find(e => e.rel === 'sitemap');
+    const depEdge = layout.edges.find(e => e.rel === 'deprecated');
+    const depNode = layout.nodes.find(n => n.id === 'https://example.org/old');
+    const sitemapNode = layout.nodes.find(n => n.id === 'https://example.org/sitemap.xml');
+
+    expect(sitemapEdge?.style).toBe('transport');
+    expect(sitemapEdge?.dashed).toBe(false);
+    expect(depEdge?.style).toBe('deprecated');
+    expect(depEdge?.dashed).toBe(true);
+    expect(depNode?.style).toBe('deprecated');
+    expect(sitemapNode?.provenance).toBe('sitemap-probe');
+
+    // Anchored cite-as belongs to 'identity' family and must appear in activeFamilies
+    expect(layout.activeFamilies.map(f => f.familyKey)).toContain('identity');
+  });
 });
