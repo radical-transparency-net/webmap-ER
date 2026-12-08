@@ -224,6 +224,18 @@ describe('Triage Panel Telemetry HUD & Questionnaire', () => {
     expect(toasts.some(t => t.includes('RT-P04') && !t.includes('PT-04'))).toBe(true);
   });
 
+  it('should display RT-P01 (and not PT-01) in active Question Card title/text when PT-01 is active', () => {
+    const store = new AppStore();
+    store.setSeedUri('https://example.org/dataset');
+    store.setActivePatternId('PT-01');
+    const panel = createTriagePanel(store);
+
+    const card = panel.querySelector('#active-question-card, .question-card');
+    expect(card).not.toBeNull();
+    expect(card?.querySelector('.card-title')?.textContent).toContain('RT-P01');
+    expect(card?.textContent).not.toMatch(/\bPT-0[1-9]\b/);
+  });
+
   it('should preserve Link header metadata and ingest sitemap signposting links during runDiagnosisForUri', async () => {
     const seedUrl = 'https://example.org/datasets/marine-1';
     const fetchSpy = vi.spyOn(window, 'fetch').mockImplementation(async (input) => {

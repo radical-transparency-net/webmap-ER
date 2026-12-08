@@ -27,4 +27,54 @@ describe('UI Layout & View Mode Switching', () => {
     expect(dialog).not.toBeNull();
     expect(dialog?.textContent).toContain('RT-P01');
   });
+
+  it('should not let a replaced SpotlightTour or PatternDocsModal close a newly opened modal on Escape', () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    try {
+      const store = new AppStore();
+      initLayout(container, store);
+
+      // 1. Open SpotlightTour, then replace it with ExportModal
+      const tutorialBtn = container.querySelector('#btn-tutorial') as HTMLButtonElement;
+      const exportBtn = container.querySelector('#btn-export') as HTMLButtonElement;
+      expect(tutorialBtn).not.toBeNull();
+      expect(exportBtn).not.toBeNull();
+
+      tutorialBtn.click();
+      expect(container.querySelector('.spotlight-tour-overlay')).not.toBeNull();
+
+      exportBtn.click();
+      expect(container.querySelector('.spotlight-tour-overlay')).toBeNull();
+      expect(container.querySelector('#modal-title')?.textContent).toContain('Remediation Artifacts');
+
+      // Dispatch Escape on window: detached SpotlightTour must NOT close ExportModal
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      expect(container.querySelector('#active-modal')).not.toBeNull();
+      expect(container.querySelector('#modal-title')?.textContent).toContain('Remediation Artifacts');
+
+      // Clicking close on ExportModal should close it cleanly
+      const exportCloseBtn = container.querySelector('#modal-close-btn') as HTMLButtonElement;
+      exportCloseBtn.click();
+      expect(container.querySelector('#active-modal')).toBeNull();
+
+      // 2. Open PatternDocsModal, then replace it with ExportModal
+      const docsBtn = container.querySelector('#btn-pattern-docs') as HTMLButtonElement;
+      docsBtn.click();
+      expect(container.querySelector('.pattern-docs-dialog')).not.toBeNull();
+
+      exportBtn.click();
+      expect(container.querySelector('.pattern-docs-dialog')).toBeNull();
+      expect(container.querySelector('#modal-title')?.textContent).toContain('Remediation Artifacts');
+
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      expect(container.querySelector('#active-modal')).not.toBeNull();
+      expect(container.querySelector('#modal-title')?.textContent).toContain('Remediation Artifacts');
+
+      (container.querySelector('#modal-close-btn') as HTMLButtonElement).click();
+      expect(container.querySelector('#active-modal')).toBeNull();
+    } finally {
+      container.remove();
+    }
+  });
 });

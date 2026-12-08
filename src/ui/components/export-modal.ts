@@ -90,7 +90,7 @@ export function createExportModal(store: AppStore, onClose: () => void): HTMLEle
 
         <div id="tab-sitemap" class="tab-pane" role="tabpanel" aria-labelledby="tab-btn-sitemap" style="display: none;">
           <p style="font-size: 0.8125rem; color: var(--text-secondary); margin-bottom: 0.75rem;">
-            Sitemap conforming to PT-06 Hostwide Discovery with embedded &lt;xhtml:link&gt; signposting.
+            Sitemap conforming to RT-P06 Hostwide Discovery with embedded &lt;xhtml:link&gt; signposting.
           </p>
           <pre class="code-block"><code>${escapeHtml(sitemap)}</code></pre>
           <button class="btn btn-primary btn-copy" data-text="${encodeURIComponent(sitemap)}">

@@ -69,6 +69,14 @@ describe('Multi-Pattern Questionnaire Generator', () => {
       const qs = generateTriageQuestions(report, pid);
       expect(qs.length).toBeGreaterThan(0);
       expect(qs.every(q => q.patternId === pid)).toBe(true);
+      const expectedRt = pid.replace('PT-', 'RT-P');
+      for (const q of qs) {
+        expect(q.title).toContain(expectedRt);
+        expect(q.title).not.toMatch(/\bPT-0[1-9]\b/);
+        expect(q.prompt).not.toMatch(/\bPT-0[1-9]\b/);
+        expect(q.didacticText).not.toMatch(/\bPT-0[1-9]\b/);
+        expect(q.implementationGuidance || '').not.toMatch(/\bPT-0[1-9]\b/);
+      }
     }
   });
 

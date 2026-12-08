@@ -23,6 +23,11 @@ describe('Modal Dialogs & Remediation Code Blocks', () => {
     expect(agentTabBtn.classList.contains('is-active')).toBe(true);
     expect((modal.querySelector('#tab-agent') as HTMLElement).style.display).toBe('block');
     expect((modal.querySelector('#tab-ticket') as HTMLElement).style.display).toBe('none');
+
+    // Sitemap tab uses RT-P06 display label
+    const sitemapPane = modal.querySelector('#tab-sitemap');
+    expect(sitemapPane?.textContent).toContain('RT-P06 Hostwide Discovery');
+    expect(sitemapPane?.textContent).not.toContain('PT-06 Hostwide Discovery');
   });
 
   it('should render tutorial modal with clinical workflow diagram and no emojis', () => {

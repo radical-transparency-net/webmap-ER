@@ -28,4 +28,24 @@ describe('CSS Token System & Anti-AI Auditing', () => {
     expect(css).toContain('.code-block code');
     expect(css).toContain('.badge-ticket');
   });
+
+  it('should support wrapping graph-toolbar, active btn-secondary, 9-col matrix strip, and responsive pattern-docs layout', () => {
+    const toolbarMatch = css.match(/\.graph-toolbar\s*\{([^}]*)\}/s);
+    expect(toolbarMatch).not.toBeNull();
+    expect(toolbarMatch![1]).toContain('min-height: 48px;');
+    expect(toolbarMatch![1]).toContain('height: auto;');
+    expect(toolbarMatch![1]).toContain('flex-wrap: wrap;');
+    expect(css).toMatch(/\.btn-secondary\.active\s*\{[^}]*var\(--clinical-cobalt-bg\)/s);
+    expect(css).toMatch(/\.pattern-matrix-strip\s*\{[^}]*repeat\(9,\s*minmax\(0,\s*1fr\)\)/s);
+    expect(css).toMatch(/@media\s*\(max-width:\s*640px\)\s*\{[^}]*\.pattern-matrix-strip\s*\{[^}]*repeat\(auto-fit,\s*minmax\(64px,\s*1fr\)\)/s);
+    expect(css).toMatch(/\.pattern-docs-dialog\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*max-height:\s*85vh;/s);
+    expect(css).toMatch(/\.pattern-docs-body\s*\{[^}]*flex:\s*1;[^}]*min-height:\s*0;/s);
+    // Ensure @media (max-width: 760px) overrides come AFTER base .pattern-docs-sidebar and .pattern-docs-detail rules
+    const sidebarBaseIdx = css.indexOf('.pattern-docs-sidebar {');
+    const detailBaseIdx = css.indexOf('.pattern-docs-detail {');
+    const mobileIdx = css.indexOf('@media (max-width: 760px)');
+    expect(sidebarBaseIdx).toBeGreaterThan(-1);
+    expect(detailBaseIdx).toBeGreaterThan(-1);
+    expect(mobileIdx).toBeGreaterThan(detailBaseIdx);
+  });
 });

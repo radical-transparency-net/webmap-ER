@@ -42,9 +42,15 @@ export function createTriagePanel(
       onOpenPatternDocs(patternId);
       return;
     }
-    const existing = document.body.querySelector('#active-modal');
-    existing?.remove();
-    const modal = createPatternDocsModal(() => modal.remove(), patternId);
+    const existing = document.body.querySelector('#active-modal') as (HTMLElement & { __cleanup?: () => void }) | null;
+    if (existing) {
+      existing.__cleanup?.();
+      existing.remove();
+    }
+    const modal = createPatternDocsModal(() => {
+      (modal as HTMLElement & { __cleanup?: () => void }).__cleanup?.();
+      modal.remove();
+    }, patternId);
     modal.id = 'active-modal';
     document.body.appendChild(modal);
   };

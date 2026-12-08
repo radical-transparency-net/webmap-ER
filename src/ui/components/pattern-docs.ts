@@ -157,6 +157,10 @@ export function createPatternDocsModal(onClose: () => void, initialPatternId?: s
   let selected: RTPatternDef = (initialPatternId ? getPatternById(initialPatternId) : undefined) || RT_ALL_PATTERNS[0];
 
   const onKeyDown = (e: KeyboardEvent) => {
+    if (!backdrop.isConnected) {
+      cleanup();
+      return;
+    }
     if (e.key === 'Escape') {
       cleanup();
       onClose();
@@ -165,6 +169,7 @@ export function createPatternDocsModal(onClose: () => void, initialPatternId?: s
   function cleanup() {
     window.removeEventListener('keydown', onKeyDown);
   }
+  (backdrop as HTMLElement & { __cleanup?: () => void }).__cleanup = cleanup;
   window.addEventListener('keydown', onKeyDown);
 
   backdrop.addEventListener('click', (e) => {

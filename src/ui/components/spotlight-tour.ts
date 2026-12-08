@@ -217,6 +217,10 @@ export function createSpotlightTour(
   }
 
   function handleKeyDown(e: KeyboardEvent) {
+    if (!overlay.isConnected) {
+      cleanup();
+      return;
+    }
     if (e.key === 'Escape') {
       cleanup();
       onClose();
@@ -232,6 +236,7 @@ export function createSpotlightTour(
   function cleanup() {
     window.removeEventListener('keydown', handleKeyDown);
   }
+  (overlay as HTMLElement & { __cleanup?: () => void }).__cleanup = cleanup;
 
   window.addEventListener('keydown', handleKeyDown);
   update();

@@ -100,12 +100,21 @@ describe('Searchable Pattern Documentation UI', () => {
     const closeBtn = modal.querySelector('#btn-pattern-docs-close') as HTMLButtonElement;
     closeBtn.click();
     expect(onClose).toHaveBeenCalledTimes(1);
+    modal.remove();
 
-    // Re-create to verify Escape key and backdrop click
+    // Re-create to verify Escape key (when mounted) and backdrop click
     const onClose2 = vi.fn();
     const modal2 = createPatternDocsModal(onClose2);
+    document.body.appendChild(modal2);
     window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
     expect(onClose2).toHaveBeenCalledTimes(1);
+    modal2.remove();
+
+    // Detached modal must ignore Escape and detach its listener
+    const onCloseDetached = vi.fn();
+    createPatternDocsModal(onCloseDetached);
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(onCloseDetached).not.toHaveBeenCalled();
 
     const onClose3 = vi.fn();
     const modal3 = createPatternDocsModal(onClose3);

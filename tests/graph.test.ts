@@ -51,21 +51,35 @@ describe('Graph Visualizer Model', () => {
     store.answerQuestionWithProvenance('q2', 'stylesheet', 'https://example.org/app.css', 'AUTO_LINK_HEADER');
 
     const panel = createGraphPanel(store);
+    const ghostBtn = panel.querySelector('#btn-toggle-ghost-links') as HTMLButtonElement;
+    expect(ghostBtn).not.toBeNull();
+    expect(ghostBtn.getAttribute('aria-pressed')).toBe('true');
+    ghostBtn.click();
+    expect(panel.querySelector('#btn-toggle-ghost-links')?.getAttribute('aria-pressed')).toBe('false');
+
     const nonRtBtn = panel.querySelector('#btn-toggle-non-rt') as HTMLButtonElement;
     expect(nonRtBtn).not.toBeNull();
     expect(nonRtBtn.textContent).toContain('1');
+    expect(nonRtBtn.getAttribute('aria-pressed')).toBe('false');
 
     nonRtBtn.click();
     expect(store.getState().ui.showNonRtLinks).toBe(true);
+    const activeNonRtBtn = panel.querySelector('#btn-toggle-non-rt') as HTMLButtonElement;
+    expect(activeNonRtBtn.classList.contains('active')).toBe(true);
+    expect(activeNonRtBtn.getAttribute('aria-pressed')).toBe('true');
     expect(panel.querySelector('[data-legend-family="other"]')).not.toBeNull();
 
     // Family legend filtering
     const confPill = panel.querySelector('[data-legend-family="conformity"]') as HTMLButtonElement;
     expect(confPill).not.toBeNull();
+    expect(confPill.getAttribute('aria-pressed')).toBe('false');
     confPill.click();
     const activeConfPill = panel.querySelector('[data-legend-family="conformity"]') as HTMLButtonElement;
     expect(activeConfPill).not.toBeNull();
     expect(activeConfPill.classList.contains('active')).toBe(true);
+    expect(activeConfPill.getAttribute('aria-pressed')).toBe('true');
+    activeConfPill.click();
+    expect(panel.querySelector('[data-legend-family="conformity"]')?.getAttribute('aria-pressed')).toBe('false');
 
     // Zoom buttons
     expect(panel.querySelector('#btn-zoom-in')).not.toBeNull();

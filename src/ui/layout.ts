@@ -47,6 +47,10 @@ export function initLayout(container: HTMLElement, store: AppStore): void {
   }
 
   function closeModal() {
-    container.querySelector('#active-modal')?.remove();
+    const existing = container.querySelector('#active-modal') as (HTMLElement & { __cleanup?: () => void }) | null;
+    if (existing) {
+      existing.__cleanup?.();
+      existing.remove();
+    }
   }
 }

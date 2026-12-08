@@ -74,10 +74,10 @@ export function createGraphPanel(store: AppStore): HTMLElement {
             <button id="btn-zoom-fit" class="btn btn-secondary" style="font-size: 0.7rem; padding: 0.25rem 0.45rem;" title="Reset View">${iconMaximize('', 12)} Fit</button>
             <button id="btn-zoom-in" class="btn btn-icon" title="Zoom In" aria-label="Zoom in">${iconZoomIn('', 14)}</button>
           </div>
-          <button id="btn-toggle-non-rt" class="btn btn-secondary ${showNonRtLinks ? 'active' : ''}" style="font-size: 0.75rem; padding: 0.3rem 0.6rem;" title="Include non-RT web links (stylesheets, icons, etc.)">
+          <button id="btn-toggle-non-rt" class="btn btn-secondary ${showNonRtLinks ? 'active' : ''}" aria-pressed="${showNonRtLinks}" style="font-size: 0.75rem; padding: 0.3rem 0.6rem;" title="Include non-RT web links (stylesheets, icons, etc.)">
             <span>Non-RT (${layout.nonRtCount})</span>
           </button>
-          <button id="btn-toggle-ghost-links" class="btn btn-secondary ${showMissingLinks ? 'active' : ''}" style="font-size: 0.75rem; padding: 0.3rem 0.65rem;" title="Project missing pattern links as ghost stations">
+          <button id="btn-toggle-ghost-links" class="btn btn-secondary ${showMissingLinks ? 'active' : ''}" aria-pressed="${showMissingLinks}" style="font-size: 0.75rem; padding: 0.3rem 0.65rem;" title="Project missing pattern links as ghost stations">
             ${iconNetwork('', 14)}
             <span>${showMissingLinks ? 'Hide Missing' : 'Show Missing'}</span>
           </button>
@@ -89,7 +89,7 @@ export function createGraphPanel(store: AppStore): HTMLElement {
           const color = LINK_FAMILIES[fam.familyKey][theme];
           const isActive = activeFamilyFilter === fam.familyKey;
           return `
-            <button class="legend-family-pill ${isActive ? 'active' : ''}" data-legend-family="${fam.familyKey}" title="Click to isolate ${escapeHtml(fam.label)}">
+            <button class="legend-family-pill ${isActive ? 'active' : ''}" data-legend-family="${fam.familyKey}" aria-pressed="${isActive}" title="Click to isolate ${escapeHtml(fam.label)}">
               <span class="legend-swatch" style="background: ${color};"></span>
               <span class="legend-name">${escapeHtml(fam.label)}</span>
               <span class="legend-count tabular-numbers">${fam.count}${fam.missingCount > 0 ? `+${fam.missingCount}?` : ''}</span>

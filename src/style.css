@@ -349,6 +349,12 @@ body {
   border-color: var(--border-strong);
 }
 
+.btn-secondary.active {
+  background: var(--clinical-cobalt-bg);
+  border-color: var(--clinical-cobalt);
+  color: var(--clinical-cobalt);
+}
+
 .btn-icon {
   background: transparent;
   border: 1px solid var(--border-subtle);
@@ -865,13 +871,19 @@ body {
 }
 
 /* ==========================================================================
-   Radical Transparency 8-Pattern Matrix Strip
+   Radical Transparency 9-Pattern Matrix Strip
    ========================================================================== */
 .pattern-matrix-strip {
   display: grid;
-  grid-template-columns: repeat(8, 1fr);
+  grid-template-columns: repeat(9, minmax(0, 1fr));
   gap: 0.375rem;
   margin-bottom: 1.25rem;
+}
+
+@media (max-width: 640px) {
+  .pattern-matrix-strip {
+    grid-template-columns: repeat(auto-fit, minmax(64px, 1fr));
+  }
 }
 
 .pattern-badge {
@@ -1293,10 +1305,13 @@ body {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
   padding: 0.625rem 1rem;
   background: var(--surface-panel);
   border-bottom: 1px solid var(--border-subtle);
-  height: 48px;
+  min-height: 48px;
+  height: auto;
 }
 
 .graph-title {
@@ -2403,25 +2418,26 @@ body {
   text-decoration: underline;
 }
 
+.pattern-docs-dialog {
+  display: flex;
+  flex-direction: column;
+  max-height: 85vh;
+}
+
 .pattern-docs-body {
   display: grid;
   grid-template-columns: 260px 1fr;
   gap: 1rem;
   padding: 1rem 1.25rem;
-  max-height: 70vh;
+  flex: 1;
+  min-height: 0;
   overflow: hidden;
-}
-
-@media (max-width: 760px) {
-  .pattern-docs-body {
-    grid-template-columns: 1fr;
-    overflow-y: auto;
-  }
 }
 
 .pattern-docs-sidebar {
   display: flex;
   flex-direction: column;
+  min-height: 0;
   overflow: hidden;
   border-right: 1px solid var(--border-subtle);
   padding-right: 0.75rem;
@@ -2460,11 +2476,35 @@ body {
 }
 
 .pattern-docs-detail {
+  min-height: 0;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 0.85rem;
   padding-right: 0.25rem;
+}
+
+@media (max-width: 760px) {
+  .pattern-docs-body {
+    grid-template-columns: 1fr;
+    overflow-y: auto;
+  }
+
+  .pattern-docs-sidebar {
+    border-right: none;
+    border-bottom: 1px solid var(--border-subtle);
+    padding-right: 0;
+    padding-bottom: 0.75rem;
+    overflow: visible;
+  }
+
+  .pattern-docs-nav {
+    overflow: visible;
+  }
+
+  .pattern-docs-detail {
+    overflow: visible;
+  }
 }
 
 .pattern-detail-section p {

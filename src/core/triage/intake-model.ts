@@ -1,5 +1,6 @@
 import { AggregatedHostExtraction } from '../wrx/host-prober';
 import { PatternClassificationResult } from '../wrx/pattern-classifier';
+import { getPatternById } from '../rt/patterns';
 
 export type ResolutionSource =
   | 'AUTO_ROBOTS'
@@ -41,6 +42,11 @@ export function buildIntakeQuestions(
 
   // Tier 1: Archetype Classification
   const patternId = classification.recommendedPattern;
+  const displayCode = getPatternById(patternId)?.rtCode || patternId;
+  const displayRationale = classification.rationale.replace(
+    /\bPT-0([1-9])\b/g,
+    (m) => getPatternById(m)?.rtCode || m.replace('PT-', 'RT-P')
+  );
   const isHighConfidenceArchetype = classification.confidence === 'high';
 
   items.push({
@@ -48,19 +54,19 @@ export function buildIntakeQuestions(
     tier: 1,
     patternId,
     title: 'Resource Archetype & RT Pattern Focus',
-    prompt: `Based on automated inspection, this resource conforms best to ${patternId}. Is this classification accurate?`,
-    didacticText: classification.rationale,
+    prompt: `Based on automated inspection, this resource conforms best to ${displayCode}. Is this classification accurate?`,
+    didacticText: displayRationale,
     currentValue: patternId,
     source: isHighConfidenceArchetype ? 'AUTO_LINK_HEADER' : 'AUTO_HEURISTIC',
     confidence: classification.confidence,
     skipped: isHighConfidenceArchetype,
     evidence: classification.detectedSignals.join('; '),
     quickOptions: [
-      { label: 'PT-01: Profile Conformity Declaration', value: 'PT-01' },
-      { label: 'PT-04: Direct Metadata / No Landing Page', value: 'PT-04' },
-      { label: 'PT-05: Subsetting API Integration', value: 'PT-05' },
-      { label: 'PT-06: Hostwide Resource Discovery (Sitemaps)', value: 'PT-06' },
-      { label: 'PT-07: Catalog Assistance', value: 'PT-07' }
+      { label: 'RT-P01: Profile Conformity Declaration', value: 'PT-01' },
+      { label: 'RT-P04: Direct Metadata / No Landing Page', value: 'PT-04' },
+      { label: 'RT-P05: Subsetting API Integration', value: 'PT-05' },
+      { label: 'RT-P06: Hostwide Resource Discovery (Sitemaps)', value: 'PT-06' },
+      { label: 'RT-P07: Catalog Assistance', value: 'PT-07' }
     ]
   });
 
@@ -77,7 +83,7 @@ export function buildIntakeQuestions(
       rel: 'item',
       title: 'Hostwide XML Sitemap Location',
       prompt: 'Where is the machine-harvestable XML sitemap located for this host?',
-      didacticText: 'Pattern 06 embeds signposting links directly into sitemap.xml to enable bulk harvesting.',
+      didacticText: 'RT-P06 embeds signposting links directly into sitemap.xml to enable bulk harvesting.',
       currentValue: sitemapUrl || `${origin}/sitemap.xml`,
       source: hasSitemapFromRobots ? 'AUTO_ROBOTS' : hasSitemapDoc ? 'AUTO_SITEMAP' : 'AUTO_HEURISTIC',
       confidence: (hasSitemapFromRobots || hasSitemapDoc) ? 'high' : 'medium',
@@ -100,7 +106,7 @@ export function buildIntakeQuestions(
       rel: 'service-desc',
       title: 'Machine-Readable Service Description (OpenAPI / OGC API)',
       prompt: 'Where is the OpenAPI / service description contract located?',
-      didacticText: 'PT-05 enables automated harvesters to query sub-collections without scraping HTML.',
+      didacticText: 'RT-P05 enables automated harvesters to query sub-collections without scraping HTML.',
       currentValue: descUrl,
       source: isHighDesc ? 'AUTO_LINK_HEADER' : 'AUTO_HEURISTIC',
       confidence: isHighDesc ? 'high' : 'medium',
@@ -145,7 +151,7 @@ export function buildIntakeQuestions(
       rel: 'describedby',
       title: 'Direct Descriptive Metadata URI',
       prompt: 'Where is the direct JSON-LD or Turtle metadata representation located?',
-      didacticText: 'PT-04 provides direct access to machine-readable metadata without intermediate HTML wrappers.',
+      didacticText: 'RT-P04 provides direct access to machine-readable metadata without intermediate HTML wrappers.',
       currentValue: descLink?.target || `${seedUrl}.jsonld`,
       source: hasDesc ? 'AUTO_LINK_HEADER' : 'AUTO_HEURISTIC',
       confidence: hasDesc ? 'high' : 'medium',

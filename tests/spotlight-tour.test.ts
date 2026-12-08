@@ -22,4 +22,16 @@ describe('Interactive UI Spotlight Tour', () => {
     expect(closed).toBe(true);
     tour.remove();
   });
+
+  it('detaches window keydown listener when removed from DOM without clicking close', () => {
+    let closeCalls = 0;
+    const tour = createSpotlightTour(() => { closeCalls++; });
+    document.body.appendChild(tour);
+    tour.remove();
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+    expect(closeCalls).toBe(0);
+    expect(tour.innerHTML).toContain('STEP 1 OF 5');
+  });
 });

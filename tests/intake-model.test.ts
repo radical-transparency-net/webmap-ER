@@ -48,4 +48,33 @@ describe('intake-model questions and auto-skip', () => {
     expect(apiQ?.skipped).toBe(false);
     expect(apiQ?.source).toBe('AUTO_HEURISTIC');
   });
+
+  it('displays RT-P0X labels in user-facing text while preserving PT-0X patternId and option values', () => {
+    const extraction: AggregatedHostExtraction = {
+      seedUrl: 'https://example.org/api/data',
+      seedExtraction: { url: 'https://example.org/api/data', status: 200, contentType: 'application/json', links: [], rdfBodies: [], trace: [], corsBlocked: false },
+      auditLog: []
+    };
+    const classification: PatternClassificationResult = {
+      recommendedPattern: 'PT-05',
+      confidence: 'medium',
+      scorePercent: 70,
+      rationale: 'URL structure indicates an API endpoint; PT-05 Subsetting API Integration recommended.',
+      detectedSignals: []
+    };
+
+    const questions = buildIntakeQuestions(extraction, classification);
+    const archQ = questions.find(q => q.id === 'q-intake-archetype');
+    expect(archQ?.patternId).toBe('PT-05');
+    expect(archQ?.prompt).toContain('RT-P05');
+    expect(archQ?.prompt).not.toMatch(/\bPT-0[1-9]\b/);
+    expect(archQ?.didacticText).toContain('RT-P05');
+    expect(archQ?.didacticText).not.toMatch(/\bPT-0[1-9]\b/);
+    expect(archQ?.quickOptions.every(o => o.label.startsWith('RT-P0') && o.value.startsWith('PT-0'))).toBe(true);
+
+    const apiQ = questions.find(q => q.id === 'q-intake-service-desc');
+    expect(apiQ?.patternId).toBe('PT-05');
+    expect(apiQ?.didacticText).toContain('RT-P05');
+    expect(apiQ?.didacticText).not.toMatch(/\bPT-0[1-9]\b/);
+  });
 });
