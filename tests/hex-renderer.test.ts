@@ -14,7 +14,7 @@ describe('60-deg Hex-Lace 5-Layer SVG Renderer', () => {
     const layout = buildHexTopologyLayout('https://example.org/ds', links, {
       showMissingLinks: true,
       report,
-      activePatternId: 'PT-01'
+      deducedPatternId: 'PT-01'
     });
 
     const onNodeClick = vi.fn();
@@ -45,5 +45,27 @@ describe('60-deg Hex-Lace 5-Layer SVG Renderer', () => {
 
     const darkSvg = renderHexLaceGraph(container, layout, {}, { theme: 'dark' });
     expect(darkSvg.querySelector('style')?.textContent).toContain('#0b1c30');
+  });
+
+  it('highlights matching pattern zone and shared relations without dimming when highlighted pattern is absent', () => {
+    const container = document.createElement('div');
+    const links = [
+      { target: 'https://w3id.org/ro/crate/1.1', rel: 'profile', source: 'link-header' as const },
+      { target: 'https://example.org/meta.jsonld', rel: 'describedby', source: 'link-header' as const },
+      { target: 'https://example.org/api/openapi.json', rel: 'service-desc', source: 'link-header' as const }
+    ];
+    const layout = buildHexTopologyLayout('https://example.org/ds', links, { showMissingLinks: false });
+
+    // Highlight PT-01: PT-01 zone + describedby (shared by PT-01) stay at opacity 1; PT-05 dims
+    const svgPt01 = renderHexLaceGraph(container, layout, {}, { highlightedPatternKey: 'PT-01' });
+    expect(svgPt01.querySelector('[data-zone-pattern="PT-01"]')?.getAttribute('opacity')).toBe('1');
+    expect(svgPt01.querySelector('[data-zone-pattern="PT-01"] .zone-highlighted')).not.toBeNull();
+    expect(svgPt01.querySelector('[data-zone-pattern="PT-05"]')?.getAttribute('opacity')).toBe('0.3');
+    expect(svgPt01.querySelector('[data-rel="describedby"]')?.getAttribute('opacity')).toBe('1');
+    expect(svgPt01.querySelector('[data-rel="service-desc"]')?.getAttribute('opacity')).toBe('0.22');
+
+    // Absent pattern PT-09: nothing dims
+    const svgAbsent = renderHexLaceGraph(container, layout, {}, { highlightedPatternKey: 'PT-09' });
+    expect(svgAbsent.querySelector('[data-zone-pattern="PT-05"]')?.getAttribute('opacity')).toBe('1');
   });
 });

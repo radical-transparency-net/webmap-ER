@@ -67,19 +67,19 @@ describe('Graph Visualizer Model', () => {
     const activeNonRtBtn = panel.querySelector('#btn-toggle-non-rt') as HTMLButtonElement;
     expect(activeNonRtBtn.classList.contains('active')).toBe(true);
     expect(activeNonRtBtn.getAttribute('aria-pressed')).toBe('true');
-    expect(panel.querySelector('[data-legend-family="other"]')).not.toBeNull();
+    expect(panel.querySelector('[data-legend-pattern="OTHER"]')).not.toBeNull();
 
-    // Family legend filtering
-    const confPill = panel.querySelector('[data-legend-family="conformity"]') as HTMLButtonElement;
-    expect(confPill).not.toBeNull();
-    expect(confPill.getAttribute('aria-pressed')).toBe('false');
-    confPill.click();
-    const activeConfPill = panel.querySelector('[data-legend-family="conformity"]') as HTMLButtonElement;
-    expect(activeConfPill).not.toBeNull();
-    expect(activeConfPill.classList.contains('active')).toBe(true);
-    expect(activeConfPill.getAttribute('aria-pressed')).toBe('true');
-    activeConfPill.click();
-    expect(panel.querySelector('[data-legend-family="conformity"]')?.getAttribute('aria-pressed')).toBe('false');
+    // Pattern legend highlighting (store defaults activePatternId to PT-01, so PT-01 starts active)
+    const pt01Pill = panel.querySelector('[data-legend-pattern="PT-01"]') as HTMLButtonElement;
+    expect(pt01Pill).not.toBeNull();
+    expect(pt01Pill.getAttribute('aria-pressed')).toBe('true');
+    pt01Pill.click();
+    const unpressedPill = panel.querySelector('[data-legend-pattern="PT-01"]') as HTMLButtonElement;
+    expect(unpressedPill).not.toBeNull();
+    expect(unpressedPill.classList.contains('active')).toBe(false);
+    expect(unpressedPill.getAttribute('aria-pressed')).toBe('false');
+    unpressedPill.click();
+    expect(panel.querySelector('[data-legend-pattern="PT-01"]')?.getAttribute('aria-pressed')).toBe('true');
 
     // Zoom buttons
     expect(panel.querySelector('#btn-zoom-in')).not.toBeNull();
@@ -125,5 +125,23 @@ describe('Graph Visualizer Model', () => {
     const styleEl = panel.querySelector('svg style');
     expect(styleEl?.textContent).toContain('#ffffff');
     setTheme('dark');
+  });
+
+  it('keeps graph node coordinates identical when activePatternId changes in triage store', () => {
+    const store = new AppStore();
+    store.setSeedUri('https://example.org/dataset');
+    store.answerQuestionWithProvenance('q1', 'profile', 'https://w3id.org/ro/crate/1.1', 'HUMAN');
+    store.answerQuestionWithProvenance('q2', 'describedby', 'https://example.org/meta.jsonld', 'HUMAN');
+
+    const panel = createGraphPanel(store);
+    const getPos = (id: string) =>
+      panel.querySelector(`[data-node-id="${id}"]`)?.getAttribute('transform');
+
+    const initialProfilePos = getPos('https://w3id.org/ro/crate/1.1');
+    const initialMetaPos = getPos('https://example.org/meta.jsonld');
+
+    store.setActivePatternId('PT-09');
+    expect(getPos('https://w3id.org/ro/crate/1.1')).toBe(initialProfilePos);
+    expect(getPos('https://example.org/meta.jsonld')).toBe(initialMetaPos);
   });
 });

@@ -25,10 +25,11 @@ describe('Graph Visualizer Ghost Nodes for Missing Pattern Links', () => {
     ];
     const report = evaluateHealthAndGaps('https://example.org/dataset', links);
 
-    // PT-01 requires rel="profile"
+    // PT-04 is active from describedby, and PT-01 (deducedPatternId) projects missing rel="profile"
     const model = buildGraphModel('https://example.org/dataset', links, {
       showMissingLinks: true,
       report,
+      deducedPatternId: 'PT-01',
       activePatternId: 'PT-01'
     });
 
@@ -42,13 +43,14 @@ describe('Graph Visualizer Ghost Nodes for Missing Pattern Links', () => {
     expect(ghostEdge?.dashed).toBe(true);
   });
 
-  it('should project missing API relations when PT-05 is active', () => {
+  it('should project missing API relations when PT-05 is deduced', () => {
     const links: DiscoveredLink[] = [];
     const report = evaluateHealthAndGaps('https://example.org/api-dataset', links);
 
     const model = buildGraphModel('https://example.org/api-dataset', links, {
       showMissingLinks: true,
       report,
+      deducedPatternId: 'PT-05',
       activePatternId: 'PT-05'
     });
 

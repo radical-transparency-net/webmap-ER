@@ -1,6 +1,6 @@
 import { DiscoveredLink } from '../../core/wrx/types';
 import { DiagnosticReport } from '../../core/triage/diagnostics';
-import { RT_RELS, resolveLinkFamily, LinkFamilyKey } from './hex-lace/tokens';
+import { RT_RELS, resolveLinkFamily, LinkFamilyKey, PatternGroupKey } from './hex-lace/tokens';
 import { buildHexTopologyLayout, HexTopologyLayout } from './hex-lace/topology-layout';
 import { renderHexLaceGraph } from './hex-lace/renderer';
 
@@ -21,6 +21,7 @@ export interface GraphEdge {
   target: string;
   rel: string;
   familyKey: LinkFamilyKey;
+  patternKey: PatternGroupKey;
   dashed: boolean;
 }
 
@@ -34,6 +35,7 @@ export interface GraphBuildOptions {
   showMissingLinks?: boolean;
   showNonRtLinks?: boolean;
   report?: DiagnosticReport;
+  deducedPatternId?: string;
   activePatternId?: string;
 }
 
@@ -51,6 +53,7 @@ export function buildGraphModel(
     showMissingLinks: options?.showMissingLinks,
     showNonRtLinks: options?.showNonRtLinks,
     report: options?.report,
+    deducedPatternId: options?.deducedPatternId,
     activePatternId: options?.activePatternId
   });
 
@@ -69,6 +72,7 @@ export function buildGraphModel(
       target: e.target,
       rel: e.rel,
       familyKey: e.familyKey,
+      patternKey: e.patternKey,
       dashed: e.dashed
     })),
     hexLayout
@@ -79,12 +83,13 @@ export function renderSvgGraph(
   container: HTMLElement,
   model: GraphModel,
   onNodeClick?: (id: string) => void,
-  selectedNodeId?: string | null
+  selectedNodeId?: string | null,
+  highlightedPatternKey?: PatternGroupKey | 'ALL' | null
 ): SVGSVGElement {
   return renderHexLaceGraph(
     container,
     model.hexLayout,
     { onNodeClick },
-    { selectedNodeId }
+    { selectedNodeId, highlightedPatternKey }
   );
 }

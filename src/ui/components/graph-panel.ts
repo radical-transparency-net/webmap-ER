@@ -4,7 +4,7 @@ import { generateTriageQuestions } from '../../core/triage/questions';
 import { subscribeTheme } from '../../core/theme/theme';
 import { buildHexTopologyLayout } from '../graph/hex-lace/topology-layout';
 import { renderHexLaceGraph } from '../graph/hex-lace/renderer';
-import { LINK_FAMILIES, HexTheme } from '../graph/hex-lace/tokens';
+import { LINK_FAMILIES, HexTheme, PatternGroupKey } from '../graph/hex-lace/tokens';
 import { iconNetwork, iconZoomIn, iconZoomOut, iconMaximize } from '../icons';
 import { showToast } from './toast';
 
@@ -16,8 +16,9 @@ export function createGraphPanel(store: AppStore): HTMLElement {
   const panel = document.createElement('div');
   panel.className = 'graph-panel';
 
-  let activeFamilyFilter: string | null = null;
+  let manualPatternFilter: PatternGroupKey | 'NONE' | null = null;
   let lastSeedUri = '';
+  let lastActivePatternId = '';
   let zoomScale = 1;
   let panX = 0;
   let panY = 0;
@@ -44,29 +45,44 @@ export function createGraphPanel(store: AppStore): HTMLElement {
       zoomScale = 1;
       panX = 0;
       panY = 0;
-      activeFamilyFilter = null;
+      manualPatternFilter = null;
+    }
+
+    if (state.activePatternId !== lastActivePatternId) {
+      lastActivePatternId = state.activePatternId;
+      manualPatternFilter = null;
     }
 
     const layout = buildHexTopologyLayout(state.seedUri, state.links, {
       showMissingLinks,
       showNonRtLinks,
       report,
-      activePatternId: state.activePatternId,
-      activeFamilyFilter,
+      deducedPatternId: state.intakeSummary?.recommendedPatternId,
       provenanceHistory: state.provenanceHistory
     });
 
-    if (activeFamilyFilter && !layout.activeFamilies.some(f => f.familyKey === activeFamilyFilter)) {
-      activeFamilyFilter = null;
+    if (
+      manualPatternFilter &&
+      manualPatternFilter !== 'NONE' &&
+      !layout.activePatterns.some(p => p.patternKey === manualPatternFilter)
+    ) {
+      manualPatternFilter = null;
     }
 
-    const totalDeclared = layout.activeFamilies.reduce((sum, f) => sum + f.count, 0);
+    const storeHighlight =
+      state.activePatternId && state.activePatternId !== 'ALL'
+        ? (state.activePatternId as PatternGroupKey)
+        : null;
+    const effectiveHighlight: PatternGroupKey | null =
+      manualPatternFilter === 'NONE' ? null : manualPatternFilter || storeHighlight;
+
+    const totalDeclared = layout.activePatterns.reduce((sum, p) => sum + p.count, 0);
 
     panel.innerHTML = `
       <div class="graph-toolbar">
         <div style="display: flex; align-items: center; gap: 0.6rem; min-width: 0;">
           <span class="graph-title">RT Hex-Lace Topology</span>
-          <span class="graph-stats-pill">${totalDeclared} links · ${layout.activeFamilies.length} families</span>
+          <span class="graph-stats-pill">${totalDeclared} links · ${layout.activePatterns.length} patterns</span>
         </div>
         <div class="graph-actions">
           <div class="zoom-controls" role="group" aria-label="Zoom Topology">
@@ -85,17 +101,17 @@ export function createGraphPanel(store: AppStore): HTMLElement {
       </div>
       <div class="graph-canvas-container" id="graph-container"></div>
       <div class="graph-legend-bar" id="graph-legend-bar">
-        ${layout.activeFamilies.length > 0 ? layout.activeFamilies.map(fam => {
-          const color = LINK_FAMILIES[fam.familyKey][theme];
-          const isActive = activeFamilyFilter === fam.familyKey;
+        ${layout.activePatterns.length > 0 ? layout.activePatterns.map(pat => {
+          const color = LINK_FAMILIES[pat.accentFamily][theme];
+          const isActive = effectiveHighlight === pat.patternKey;
           return `
-            <button class="legend-family-pill ${isActive ? 'active' : ''}" data-legend-family="${fam.familyKey}" aria-pressed="${isActive}" title="Click to isolate ${escapeHtml(fam.label)}">
+            <button class="legend-family-pill ${isActive ? 'active' : ''}" data-legend-pattern="${pat.patternKey}" aria-pressed="${isActive}" title="Click to isolate ${escapeHtml(pat.rtCode)} (${escapeHtml(pat.label)})">
               <span class="legend-swatch" style="background: ${color};"></span>
-              <span class="legend-name">${escapeHtml(fam.label)}</span>
-              <span class="legend-count tabular-numbers">${fam.count}${fam.missingCount > 0 ? `+${fam.missingCount}?` : ''}</span>
+              <span class="legend-name">${escapeHtml(pat.rtCode)} · ${escapeHtml(pat.label)}</span>
+              <span class="legend-count tabular-numbers">${pat.count}${pat.missingCount > 0 ? `+${pat.missingCount}?` : ''}</span>
             </button>
           `;
-        }).join('') : `<span class="legend-empty-hint">Enter a seed URI or prescribe relations to populate semantic family zones.</span>`}
+        }).join('') : `<span class="legend-empty-hint">Enter a seed URI or prescribe relations to populate RT-Pattern zones.</span>`}
       </div>
     `;
 
@@ -167,7 +183,7 @@ export function createGraphPanel(store: AppStore): HTMLElement {
       {
         theme,
         selectedNodeId: state.ui.selectedNodeId,
-        activeFamilyFilter
+        highlightedPatternKey: effectiveHighlight
       }
     );
 
@@ -248,8 +264,9 @@ export function createGraphPanel(store: AppStore): HTMLElement {
 
     panel.querySelectorAll('.legend-family-pill').forEach(pill => {
       pill.addEventListener('click', () => {
-        const fam = pill.getAttribute('data-legend-family');
-        activeFamilyFilter = activeFamilyFilter === fam ? null : fam;
+        const pk = pill.getAttribute('data-legend-pattern') as PatternGroupKey | null;
+        if (!pk) return;
+        manualPatternFilter = effectiveHighlight === pk ? (storeHighlight ? 'NONE' : null) : pk;
         render();
       });
     });

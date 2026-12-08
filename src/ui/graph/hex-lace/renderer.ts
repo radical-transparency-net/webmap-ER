@@ -1,6 +1,7 @@
-import { HEX_GRID_TOKENS, SURFACE_TOKENS, EDGE_STYLES, LINK_FAMILIES, HexTheme } from './tokens';
+import { HEX_GRID_TOKENS, SURFACE_TOKENS, EDGE_STYLES, LINK_FAMILIES, HexTheme, PatternGroupKey, getRelationsForPattern } from './tokens';
 import { STATION_ICONS } from './icons';
 import { Point, fmt, hexToPx, pointyHexVertices } from './lattice';
+import { displayNodeLabel } from './label-placer';
 import { HexStationNode, HexTransitEdge, HexTopologyLayout } from './topology-layout';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -14,7 +15,7 @@ export interface HexRenderCallbacks {
 export interface HexRenderOptions {
   theme?: HexTheme;
   selectedNodeId?: string | null;
-  activeFamilyFilter?: string | null;
+  highlightedPatternKey?: PatternGroupKey | 'ALL' | null;
 }
 
 function el(tag: string, attrs: Record<string, string | number> = {}): SVGElement {
@@ -44,6 +45,7 @@ function buildCss(theme: HexTheme): string {
     `.mesh-line { fill: none; stroke: ${surf.mesh_stroke}; stroke-opacity: ${surf.mesh_opacity}; stroke-width: 0.7; stroke-linecap: round; stroke-linejoin: round; }`,
     `.mesh-pin { fill: ${surf.mesh_stroke}; fill-opacity: ${surf.mesh_pin_opacity}; }`,
     `.zone-box { fill: ${surf.zone_fill}; fill-opacity: ${surf.zone_opacities[0]}; stroke: ${surf.zone_fill}; stroke-opacity: ${surf.zone_border_opacity}; stroke-dasharray: 5 4; stroke-width: 1.15; stroke-linejoin: round; }`,
+    `.zone-box.zone-highlighted { stroke-opacity: 0.55; stroke-width: 1.85; }`,
     `.zone-tag-halo { font-family: ${sans}; font-size: 9.5px; font-weight: 700; letter-spacing: 0.08em; fill: none; stroke: ${surf.halo}; stroke-width: 3.5px; stroke-opacity: 0.75; stroke-linejoin: round; stroke-linecap: round; }`,
     `.zone-tag { font-family: ${sans}; font-size: 9.5px; font-weight: 700; letter-spacing: 0.08em; fill: ${surf.muted}; }`,
     `.node-hex { fill: ${surf.node_fill}; stroke: ${surf.node_rim}; stroke-width: 2.1; stroke-linejoin: round; }`,
@@ -147,7 +149,20 @@ export function renderHexLaceGraph(
   container.innerHTML = '';
   const theme = detectTheme(options.theme);
   const surf = SURFACE_TOKENS[theme];
-  const filterFam = options.activeFamilyFilter || null;
+  const rawHighlight = options.highlightedPatternKey || null;
+  const hasActiveHighlight =
+    !!rawHighlight &&
+    rawHighlight !== 'ALL' &&
+    (layout.zones.some(z => z.patternKey === rawHighlight) ||
+      layout.activePatterns.some(p => p.patternKey === rawHighlight));
+  const sharedRels = hasActiveHighlight ? getRelationsForPattern(rawHighlight!) : new Set<string>();
+  const edgeHighlighted = (edge: HexTransitEdge) =>
+    !hasActiveHighlight || edge.patternKey === rawHighlight || sharedRels.has(edge.rel.toLowerCase());
+  const isNodeHighlighted = (node: HexStationNode) =>
+    !hasActiveHighlight ||
+    !!node.isSeed ||
+    node.patternKey === rawHighlight ||
+    layout.edges.some(e => (e.source === node.id || e.target === node.id) && edgeHighlighted(e));
   const { minX, minY, width, height } = layout.bounds;
 
   const svg = el('svg', {
@@ -183,10 +198,18 @@ export function renderHexLaceGraph(
   // L0 — Monochrome Honeycomb Zones
   const zoneLayer = el('g', { class: 'hex-layer-zones' });
   for (const z of layout.zones) {
-    const dimmed = filterFam && filterFam !== z.familyKey;
-    const zg = el('g', { 'data-zone-family': z.familyKey, opacity: dimmed ? '0.22' : '1' });
+    const isZoneHighlighted = hasActiveHighlight && z.patternKey === rawHighlight;
+    const dimmed = hasActiveHighlight && !isZoneHighlighted;
+    const zg = el('g', {
+      'data-zone-pattern': z.patternKey,
+      'data-zone-family': z.familyKey,
+      opacity: dimmed ? '0.3' : '1'
+    });
     const ptsStr = z.points.map(([x, y]) => `${fmt(x)},${fmt(y)}`).join(' ');
-    zg.appendChild(el('polygon', { class: 'zone-box', points: ptsStr }));
+    zg.appendChild(el('polygon', {
+      class: isZoneHighlighted ? 'zone-box zone-highlighted' : 'zone-box',
+      points: ptsStr
+    }));
 
     const transform = `translate(${fmt(z.labelPos[0])}, ${fmt(z.labelPos[1])}) rotate(${fmt(z.labelAngle)})`;
     const haloT = el('text', { class: 'zone-tag-halo', 'text-anchor': z.labelAnchor, transform });
@@ -210,13 +233,13 @@ export function renderHexLaceGraph(
     const fam = LINK_FAMILIES[edge.familyKey];
     const color = fam[theme];
     const st = EDGE_STYLES[edge.style];
-    const dimmed = filterFam && filterFam !== edge.familyKey;
+    const dimmed = hasActiveHighlight && !edgeHighlighted(edge);
 
     const eg = el('g', {
       class: 'transit-edge-group',
       'data-edge-id': edge.id,
       'data-rel': edge.rel,
-      opacity: dimmed ? '0.18' : '1'
+      opacity: dimmed ? '0.22' : '1'
     });
     const pathAttrs: Record<string, string | number> = {
       class: 'transit-thread',
@@ -258,7 +281,7 @@ export function renderHexLaceGraph(
   const nodeLayer = el('g', { class: 'hex-layer-nodes' });
   for (const node of layout.nodes) {
     const isSelected = !!options.selectedNodeId && (options.selectedNodeId === node.id || (!!node.rel && options.selectedNodeId === `ghost-${node.rel}`));
-    const dimmed = filterFam && !node.isSeed && node.familyKey !== filterFam;
+    const dimmed = hasActiveHighlight && !isNodeHighlighted(node);
     const r = node.style === 'hub' ? HEX_GRID_TOKENS.hub_r : HEX_GRID_TOKENS.node_r;
     const pts = pointyHexVertices(0, 0, r).map(([x, y]) => `${fmt(x)},${fmt(y)}`).join(' ');
 
@@ -266,7 +289,7 @@ export function renderHexLaceGraph(
       class: `graph-node ${isSelected ? 'selected' : ''}`,
       'data-node-id': node.id,
       transform: `translate(${fmt(node.x)}, ${fmt(node.y)})`,
-      opacity: dimmed ? '0.24' : '1'
+      opacity: dimmed ? '0.28' : '1'
     });
     ng.style.cursor = 'pointer';
 
@@ -334,10 +357,10 @@ export function renderHexLaceGraph(
     const fam = LINK_FAMILIES[edge.familyKey];
     const color = fam[theme];
     const st = EDGE_STYLES[edge.style];
-    const dimmed = filterFam && filterFam !== edge.familyKey;
+    const dimmed = hasActiveHighlight && !edgeHighlighted(edge);
     const transform = `translate(${fmt(edge.labelPos[0])}, ${fmt(edge.labelPos[1])}) rotate(${fmt(edge.labelAngle)})`;
 
-    const lg = el('g', { opacity: dimmed ? '0.2' : fmt(st.label_opacity) });
+    const lg = el('g', { opacity: dimmed ? '0.22' : fmt(st.label_opacity) });
     const hTxt = el('text', { class: 'rel-label-halo', 'text-anchor': 'middle', transform });
     hTxt.textContent = edge.labelText;
     const fTxt = el('text', { class: 'rel-label', 'text-anchor': 'middle', fill: color, transform });
@@ -348,12 +371,12 @@ export function renderHexLaceGraph(
   }
 
   for (const node of layout.nodes) {
-    const dimmed = filterFam && !node.isSeed && node.familyKey !== filterFam;
+    const dimmed = hasActiveHighlight && !isNodeHighlighted(node);
     const lx = node.x + node.labelOffset[0];
     const ly = node.y + node.labelOffset[1];
-    const display = node.label.length > 26 ? node.label.slice(0, 24) + '…' : node.label;
+    const display = displayNodeLabel(node.label);
 
-    const lg = el('g', { opacity: dimmed ? '0.24' : '1' });
+    const lg = el('g', { opacity: dimmed ? '0.28' : '1' });
     const hTxt = el('text', { class: 'uri-label-halo', x: fmt(lx), y: fmt(ly), 'text-anchor': node.labelAnchor });
     hTxt.textContent = display;
     const fTxt = el('text', { class: 'uri-label', x: fmt(lx), y: fmt(ly), 'text-anchor': node.labelAnchor });
