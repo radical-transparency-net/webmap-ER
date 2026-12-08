@@ -68,6 +68,69 @@ describe('State Store & Fragment Persistence', () => {
     expect(state.intakeSummary?.recommendedPatternId).toBe('PT-05');
     expect(state.provenanceHistory.some(p => p.rel === 'pattern-focus' && p.targetUri === 'PT-05')).toBe(true);
   });
+
+  it('preserves multiple links with the same rel when targets or anchors differ', () => {
+    const store = new AppStore();
+    store.answerQuestionWithProvenance('q-alt-1', 'alternate', 'https://example.org/item.ttl', 'AUTO_LINK_HEADER');
+    store.answerQuestionWithProvenance('q-alt-2', 'alternate', 'https://example.org/item.jsonld', 'AUTO_LINK_HEADER');
+    store.answerQuestionWithProvenance(
+      'q-alt-3',
+      'alternate',
+      'https://example.org/item.ttl',
+      'AUTO_LINK_HEADER',
+      'From variant menu',
+      { anchor: 'https://example.org/other' }
+    );
+
+    expect(store.getState().links).toHaveLength(3);
+  });
+
+  it('updates a single link target in place via updateLinkTarget and defaults showNonRtLinks to false', () => {
+    const store = new AppStore();
+    expect(store.getState().ui.showNonRtLinks).toBe(false);
+    store.setShowNonRtLinks(true);
+    expect(store.getState().ui.showNonRtLinks).toBe(true);
+
+    store.answerQuestionWithProvenance('q1', 'alternate', 'https://example.org/v1.ttl', 'HUMAN');
+    store.answerQuestionWithProvenance('q2', 'alternate', 'https://example.org/v1.jsonld', 'HUMAN');
+    store.updateLinkTarget('https://example.org/v1.ttl', 'alternate', 'https://example.org/v2.ttl');
+
+    const targets = store.getState().links.map(l => l.target);
+    expect(targets).toEqual(['https://example.org/v2.ttl', 'https://example.org/v1.jsonld']);
+  });
+
+  it('replays UPDATE_LINK and meta in undo(), normalizes showNonRtLinks on restoreSession, and resets it to false', () => {
+    const store = new AppStore();
+    store.answerQuestionWithProvenance(
+      'q1',
+      'alternate',
+      'https://example.org/v1.ttl',
+      'HUMAN',
+      'Initial',
+      { anchor: 'https://example.org/ctx', linkSource: 'html-link', type: 'text/turtle', profile: 'https://example.org/prof' }
+    );
+    store.updateLinkTarget('https://example.org/v1.ttl', 'alternate', 'https://example.org/v2.ttl');
+    expect(store.getState().links[0].target).toBe('https://example.org/v2.ttl');
+
+    store.undo();
+    expect(store.getState().links).toHaveLength(1);
+    expect(store.getState().links[0]).toMatchObject({
+      target: 'https://example.org/v1.ttl',
+      rel: 'alternate',
+      anchor: 'https://example.org/ctx',
+      source: 'html-link',
+      type: 'text/turtle',
+      profile: 'https://example.org/prof'
+    });
+
+    store.restoreSession({ ui: { viewMode: 'balanced', activeQuestionIndex: 0, showIntakeReview: false, showMissingLinks: true, selectedNodeId: null } });
+    expect(store.getState().ui.showNonRtLinks).toBe(false);
+
+    store.setShowNonRtLinks(true);
+    expect(store.getState().ui.showNonRtLinks).toBe(true);
+    store.reset();
+    expect(store.getState().ui.showNonRtLinks).toBe(false);
+  });
 });
 
 

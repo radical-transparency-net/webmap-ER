@@ -3,7 +3,7 @@ import { SmartInferenceResult } from '../wrx/smart-detector';
 
 export interface UserInteractionEvent {
   id: string;
-  type: 'SET_SEED_URI' | 'ANSWER_QUESTION' | 'ADD_LINK' | 'REMOVE_LINK' | 'SET_VIEW_MODE' | 'SET_ACTIVE_PATTERN';
+  type: 'SET_SEED_URI' | 'ANSWER_QUESTION' | 'ADD_LINK' | 'REMOVE_LINK' | 'UPDATE_LINK' | 'SET_VIEW_MODE' | 'SET_ACTIVE_PATTERN';
   timestamp: number;
   payload: any;
 }
@@ -41,6 +41,7 @@ export interface AppState {
     activeQuestionIndex: number;
     showIntakeReview: boolean;
     showMissingLinks: boolean;
+    showNonRtLinks?: boolean;
     selectedNodeId: string | null;
   };
 }
@@ -58,15 +59,18 @@ export class AppStore {
       links: [],
       history: [],
       provenanceHistory: [],
+      ...initialState,
       ui: {
         viewMode: 'balanced',
         activeQuestionIndex: 0,
         showIntakeReview: false,
         showMissingLinks: true,
-        selectedNodeId: null
-      },
-      ...initialState
+        showNonRtLinks: false,
+        selectedNodeId: null,
+        ...(initialState?.ui || {})
+      }
     };
+    this.state.ui.showNonRtLinks = !!this.state.ui.showNonRtLinks;
   }
 
   public getState(): AppState {
@@ -131,7 +135,9 @@ export class AppStore {
     };
     this.state.history.push(event);
 
-    const existingIdx = this.state.links.findIndex(l => l.rel === rel);
+    const existingIdx = this.state.links.findIndex(
+      l => l.rel.toLowerCase() === rel.toLowerCase() && l.target === targetUri && !l.anchor
+    );
     const newLink: DiscoveredLink = {
       target: targetUri,
       rel,
@@ -152,21 +158,30 @@ export class AppStore {
     rel: string,
     targetUri: string,
     source: string = 'HUMAN',
-    evidence?: string
+    evidence?: string,
+    meta?: { anchor?: string; type?: string; profile?: string; linkSource?: DiscoveredLink['source'] }
   ): void {
     const event: UserInteractionEvent = {
       id: crypto.randomUUID(),
       type: 'ANSWER_QUESTION',
       timestamp: Date.now(),
-      payload: { questionId, rel, targetUri, source, evidence }
+      payload: { questionId, rel, targetUri, source, evidence, meta }
     };
     this.state.history.push(event);
 
-    const existingIdx = this.state.links.findIndex(l => l.rel === rel);
+    const existingIdx = this.state.links.findIndex(
+      l =>
+        l.rel.toLowerCase() === rel.toLowerCase() &&
+        l.target === targetUri &&
+        (l.anchor || '') === (meta?.anchor || '')
+    );
     const newLink: DiscoveredLink = {
       target: targetUri,
       rel,
-      source: 'link-header'
+      source: meta?.linkSource || 'link-header',
+      ...(meta?.anchor ? { anchor: meta.anchor } : {}),
+      ...(meta?.type ? { type: meta.type } : {}),
+      ...(meta?.profile ? { profile: meta.profile } : {})
     };
 
     if (existingIdx >= 0) {
@@ -182,12 +197,51 @@ export class AppStore {
       evidence,
       timestamp: Date.now()
     };
-    const provIdx = this.state.provenanceHistory.findIndex(p => p.rel === rel);
+    const provIdx = this.state.provenanceHistory.findIndex(
+      p => p.rel.toLowerCase() === rel.toLowerCase() && p.targetUri === targetUri
+    );
     if (provIdx >= 0) {
       this.state.provenanceHistory[provIdx] = prov;
     } else {
       this.state.provenanceHistory.push(prov);
     }
+    this.notify();
+  }
+
+  public updateLinkTarget(oldTarget: string, rel: string, newTarget: string): void {
+    const event: UserInteractionEvent = {
+      id: crypto.randomUUID(),
+      type: 'UPDATE_LINK',
+      timestamp: Date.now(),
+      payload: { oldTarget, rel, newTarget }
+    };
+    this.state.history.push(event);
+
+    const idx = this.state.links.findIndex(
+      l => l.target === oldTarget && l.rel.toLowerCase() === rel.toLowerCase()
+    );
+    if (idx >= 0) {
+      this.state.links[idx] = { ...this.state.links[idx], target: newTarget };
+    } else {
+      this.state.links.push({ target: newTarget, rel, source: 'link-header' });
+    }
+
+    const provIdx = this.state.provenanceHistory.findIndex(
+      p => p.targetUri === oldTarget && p.rel.toLowerCase() === rel.toLowerCase()
+    );
+    const updatedProv: RelationProvenance = {
+      rel,
+      targetUri: newTarget,
+      source: 'HUMAN',
+      evidence: 'Updated via Node Inspector',
+      timestamp: Date.now()
+    };
+    if (provIdx >= 0) {
+      this.state.provenanceHistory[provIdx] = updatedProv;
+    } else {
+      this.state.provenanceHistory.push(updatedProv);
+    }
+
     this.notify();
   }
 
@@ -288,6 +342,11 @@ export class AppStore {
     this.notify();
   }
 
+  public setShowNonRtLinks(show: boolean): void {
+    this.state.ui.showNonRtLinks = !!show;
+    this.notify();
+  }
+
   public setSelectedNode(nodeId: string | null): void {
     this.state.ui.selectedNodeId = nodeId;
     this.notify();
@@ -309,7 +368,14 @@ export class AppStore {
         if (e.payload.source === 'DELEGATED_IT_TICKET') {
           this.delegateToItTicket(e.payload.questionId, e.payload.rel, e.payload.evidence);
         } else if (e.payload.source) {
-          this.answerQuestionWithProvenance(e.payload.questionId, e.payload.rel, e.payload.targetUri, e.payload.source, e.payload.evidence);
+          this.answerQuestionWithProvenance(
+            e.payload.questionId,
+            e.payload.rel,
+            e.payload.targetUri,
+            e.payload.source,
+            e.payload.evidence,
+            e.payload.meta
+          );
         } else {
           this.answerQuestion(e.payload.questionId, e.payload.rel, e.payload.targetUri);
         }
@@ -317,6 +383,8 @@ export class AppStore {
         this.setActivePatternId(e.payload.patternId, e.payload.source);
       } else if (e.type === 'REMOVE_LINK') {
         this.removeLink(e.payload.targetOrRel);
+      } else if (e.type === 'UPDATE_LINK') {
+        this.updateLinkTarget(e.payload.oldTarget, e.payload.rel, e.payload.newTarget);
       }
     }
     this.notify();
@@ -329,7 +397,8 @@ export class AppStore {
       ...partialState,
       ui: {
         ...this.state.ui,
-        ...(partialState.ui || {})
+        ...(partialState.ui || {}),
+        showNonRtLinks: !!(partialState.ui?.showNonRtLinks ?? this.state.ui.showNonRtLinks)
       },
       links: partialState.links ? [...partialState.links] : this.state.links,
       provenanceHistory: partialState.provenanceHistory ? [...partialState.provenanceHistory] : this.state.provenanceHistory,
@@ -346,6 +415,7 @@ export class AppStore {
     this.state.intakeSummary = undefined;
     this.state.ui.activeQuestionIndex = 0;
     this.state.ui.showIntakeReview = false;
+    this.state.ui.showNonRtLinks = false;
     this.state.ui.selectedNodeId = null;
     this.notify();
   }
