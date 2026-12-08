@@ -8,6 +8,9 @@ import {
 } from '../src/ui/graph/hex-lace/label-placer';
 import { CompassDir, OrientedBox, obbIntersects } from '../src/ui/graph/hex-lace/lattice';
 import { HEX_GRID_TOKENS } from '../src/ui/graph/hex-lace/tokens';
+import { buildHexTopologyLayout } from '../src/ui/graph/hex-lace/topology-layout';
+import { evaluateHealthAndGaps } from '../src/core/triage/diagnostics';
+import { DiscoveredLink } from '../src/core/wrx/types';
 
 function makeStationObstacles(nodes: LabelPlacerNode[]): OrientedBox[] {
   return nodes.map(n => {
@@ -397,5 +400,67 @@ describe('Hex-Lace Collision-Free Label Placer', () => {
     expect(labelBoxes).toHaveLength(6);
     expect(edges[0].labelAngle).toBe(0);
     assertZeroHardCollisions(labelBoxes, nodes);
+  });
+});
+
+function assertZeroOverlaps(seedUri: string, links: DiscoveredLink[], showMissingLinks = true, showNonRtLinks = false) {
+  const report = evaluateHealthAndGaps(seedUri, links);
+  const layout = buildHexTopologyLayout(seedUri, links, {
+    showMissingLinks,
+    showNonRtLinks,
+    report
+  });
+
+  const boxes = layout.labelBoxes.map(b => b.box);
+  for (let i = 0; i < boxes.length; i++) {
+    for (let j = i + 1; j < boxes.length; j++) {
+      expect(obbIntersects(boxes[i], boxes[j], 0)).toBe(false);
+    }
+    for (const node of layout.nodes) {
+      const r = node.style === 'hub' ? HEX_GRID_TOKENS.hub_outer_r : HEX_GRID_TOKENS.node_r;
+      const hexObs = { cx: node.x, cy: node.y, halfW: r + 4, halfH: r + 4, angleDeg: 0 };
+      expect(obbIntersects(boxes[i], hexObs, 0)).toBe(false);
+    }
+  }
+}
+
+describe('Hex-Lace Zero-Overlap Invariant Across Real Scenarios', () => {
+  it('enforces zero label-vs-label and label-vs-hex overlaps across dense and multi-pattern graphs', () => {
+    // 1. 0-link fresh URI baseline
+    assertZeroOverlaps('https://example.org/fresh-resource', [], true, false);
+
+    // 2. 2-pattern bidirectional RT-P01 + RT-P04
+    assertZeroOverlaps('https://example.org/ds', [
+      { target: 'https://w3id.org/ro/crate/1.1', rel: 'profile', source: 'link-header' },
+      { target: 'https://example.org/meta.jsonld', rel: 'describedby', source: 'link-header' },
+      { target: 'https://example.org/ds', rel: 'describes', anchor: 'https://example.org/meta.jsonld', source: 'linkset' },
+      { target: 'https://doi.org/10.14284/123', rel: 'cite-as', source: 'link-header' }
+    ]);
+
+    // 3. All-9-patterns + Non-RT (10 subgroups simultaneously)
+    assertZeroOverlaps('https://example.org/all-patterns', [
+      { target: 'https://w3id.org/ro/crate/1.1', rel: 'profile', source: 'link-header' },
+      { target: 'https://example.org/part-prof', rel: 'http://schema.org/hasPart', anchor: 'https://w3id.org/ro/crate/1.1', source: 'linkset' },
+      { target: 'https://example.org/all.ttl', rel: 'alternate', source: 'link-header' },
+      { target: 'https://example.org/meta.jsonld', rel: 'describedby', source: 'link-header' },
+      { target: 'https://example.org/openapi.json', rel: 'service-desc', source: 'link-header' },
+      { target: 'https://example.org/sitemap.xml', rel: 'sitemap', source: 'sitemap-xml' },
+      { target: 'https://example.org/item/1', rel: 'item', source: 'linkset' },
+      { target: 'https://example.org/linkset.json', rel: 'linkset', source: 'link-header' },
+      { target: 'https://example.org/v2', rel: 'latest-version', source: 'link-header' },
+      { target: 'https://example.org/app.css', rel: 'stylesheet', source: 'html-link' }
+    ], false, true);
+
+    // 4. High-fanout 8-item RT-P07 graph
+    assertZeroOverlaps(
+      'https://example.org/catalog',
+      Array.from({ length: 8 }, (_, i) => ({
+        target: `https://example.org/dataset/item-${i + 1}`,
+        rel: 'item',
+        source: 'linkset' as const
+      })),
+      false,
+      false
+    );
   });
 });

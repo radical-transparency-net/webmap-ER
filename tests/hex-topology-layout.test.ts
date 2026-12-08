@@ -4,7 +4,7 @@ import { evaluateHealthAndGaps } from '../src/core/triage/diagnostics';
 import { DiscoveredLink } from '../src/core/wrx/types';
 
 describe('Hex-Lace Dynamic Topology Layout', () => {
-  it('places seed URI as central hub at (0,0) and creates L0 zones only for populated families', () => {
+  it('places seed URI as central hub at (0,0) and creates L0 zones only for populated RT-pattern subgroups', () => {
     const links: DiscoveredLink[] = [
       { target: 'https://w3id.org/ro/crate/1.1', rel: 'profile', source: 'link-header' },
       { target: 'https://doi.org/10.14284/123', rel: 'cite-as', source: 'link-header' }
@@ -20,10 +20,10 @@ describe('Hex-Lace Dynamic Topology Layout', () => {
     expect(hub?.x).toBe(0);
     expect(hub?.y).toBe(0);
 
-    // Only conformity and identity families should have zones
-    const zoneFamilies = layout.zones.map(z => z.familyKey).sort();
-    expect(zoneFamilies).toEqual(['conformity', 'identity']);
-    expect(layout.activeFamilies.map(f => f.familyKey).sort()).toEqual(['conformity', 'identity']);
+    // Only PT-01 and PT-04 subgroups should have zones
+    const zonePatterns = layout.zones.map(z => z.patternKey).sort();
+    expect(zonePatterns).toEqual(['PT-01', 'PT-04']);
+    expect(layout.activePatterns.map(p => p.patternKey).sort()).toEqual(['PT-01', 'PT-04']);
   });
 
   it('filters non-RT links unless showNonRtLinks is true and reports nonRtCount', () => {
@@ -37,7 +37,7 @@ describe('Hex-Lace Dynamic Topology Layout', () => {
 
     const shown = buildHexTopologyLayout('https://example.org/ds', links, { showMissingLinks: false, showNonRtLinks: true });
     expect(shown.edges).toHaveLength(2);
-    expect(shown.zones.some(z => z.familyKey === 'other')).toBe(true);
+    expect(shown.zones.some(z => z.patternKey === 'OTHER')).toBe(true);
   });
 
   it('chains multi-hop anchor relations outward and bundles parallel edges with distinct lane offsets', () => {
@@ -59,7 +59,7 @@ describe('Hex-Lace Dynamic Topology Layout', () => {
     expect(parallel[0].laneOffset).not.toBe(parallel[1].laneOffset);
   });
 
-  it('places high-fanout targets at distinct non-overlapping coordinates and projects missing gaps inside matching family zones', () => {
+  it('places high-fanout targets at distinct non-overlapping coordinates and projects missing gaps inside matching pattern zones', () => {
     const links: DiscoveredLink[] = Array.from({ length: 8 }, (_, i) => ({
       target: `https://example.org/item/${i + 1}`,
       rel: 'item',
@@ -69,7 +69,7 @@ describe('Hex-Lace Dynamic Topology Layout', () => {
     const layout = buildHexTopologyLayout('https://example.org/catalog', links, {
       showMissingLinks: true,
       report,
-      activePatternId: 'PT-01'
+      deducedPatternId: 'PT-01'
     });
 
     const coords = new Set(layout.nodes.map(n => `${Math.round(n.x)},${Math.round(n.y)}`));
@@ -79,7 +79,8 @@ describe('Hex-Lace Dynamic Topology Layout', () => {
     expect(ghostProfile).toBeDefined();
     expect(ghostProfile?.style).toBe('missing');
     expect(ghostProfile?.familyKey).toBe('conformity');
-    expect(layout.zones.some(z => z.familyKey === 'conformity')).toBe(true);
+    expect(ghostProfile?.patternKey).toBe('PT-01');
+    expect(layout.zones.some(z => z.patternKey === 'PT-01')).toBe(true);
   });
 
   it('promotes disconnected anchor cycles so nodes and edges remain reachable without infinite loops', () => {
@@ -170,8 +171,9 @@ describe('Hex-Lace Dynamic Topology Layout', () => {
     expect(depNode?.style).toBe('deprecated');
     expect(sitemapNode?.provenance).toBe('sitemap-probe');
 
-    // Anchored cite-as belongs to 'identity' family and must appear in activeFamilies
+    // Anchored cite-as belongs to 'identity' family (PT-04) and must appear in activeFamilies and activePatterns
     expect(layout.activeFamilies.map(f => f.familyKey)).toContain('identity');
+    expect(layout.activePatterns.map(p => p.patternKey)).toContain('PT-04');
   });
 
   it('falls back unmatched anchors to rootId, skips self-loops, and computes bounds containing all nodes and zones', () => {
@@ -209,5 +211,53 @@ describe('Hex-Lace Dynamic Topology Layout', () => {
         expect(zy).toBeLessThanOrEqual(maxY);
       }
     }
+  });
+
+  it('defaults 0-link fresh URIs to PT-01 and PT-04 subgroups and includes deducedPatternId', () => {
+    const emptyReport = evaluateHealthAndGaps('https://example.org/fresh', []);
+    const baseline = buildHexTopologyLayout('https://example.org/fresh', [], {
+      showMissingLinks: true,
+      report: emptyReport
+    });
+    expect(baseline.activePatterns.map(p => p.patternKey)).toEqual(['PT-01', 'PT-04']);
+    expect(baseline.zones.map(z => z.patternKey)).toEqual(['PT-01', 'PT-04']);
+
+    const withDeduced = buildHexTopologyLayout('https://example.org/api', [], {
+      showMissingLinks: true,
+      report: evaluateHealthAndGaps('https://example.org/api', []),
+      deducedPatternId: 'PT-05'
+    });
+    expect(withDeduced.activePatterns.map(p => p.patternKey)).toContain('PT-05');
+  });
+
+  it('produces identical geometry regardless of activePatternId changes', () => {
+    const links: DiscoveredLink[] = [
+      { target: 'https://w3id.org/ro/crate/1.1', rel: 'profile', source: 'link-header' },
+      { target: 'https://example.org/meta.jsonld', rel: 'describedby', source: 'link-header' }
+    ];
+    const report = evaluateHealthAndGaps('https://example.org/dataset', links);
+
+    const layoutAll = buildHexTopologyLayout('https://example.org/dataset', links, {
+      showMissingLinks: true,
+      report,
+      activePatternId: 'ALL'
+    });
+    const layoutPt01 = buildHexTopologyLayout('https://example.org/dataset', links, {
+      showMissingLinks: true,
+      report,
+      activePatternId: 'PT-01'
+    });
+    const layoutPt09 = buildHexTopologyLayout('https://example.org/dataset', links, {
+      showMissingLinks: true,
+      report,
+      activePatternId: 'PT-09'
+    });
+
+    expect(layoutPt01.nodes).toEqual(layoutAll.nodes);
+    expect(layoutPt09.nodes).toEqual(layoutAll.nodes);
+    expect(layoutPt01.edges).toEqual(layoutAll.edges);
+    expect(layoutPt09.edges).toEqual(layoutAll.edges);
+    expect(layoutPt01.zones).toEqual(layoutAll.zones);
+    expect(layoutPt09.zones).toEqual(layoutAll.zones);
   });
 });

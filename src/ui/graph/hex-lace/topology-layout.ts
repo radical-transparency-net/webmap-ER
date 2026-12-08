@@ -1,12 +1,24 @@
 import { DiscoveredLink } from '../../../core/wrx/types';
 import { DiagnosticReport } from '../../../core/triage/diagnostics';
 import { RelationProvenance } from '../../../core/state/store';
-import { HEX_GRID_TOKENS, LINK_FAMILIES, LinkFamilyKey, EdgeStyleKey, resolveLinkFamily } from './tokens';
+import {
+  HEX_GRID_TOKENS,
+  LINK_FAMILIES,
+  LinkFamilyKey,
+  EdgeStyleKey,
+  PatternGroupKey,
+  PATTERN_GROUP_ORDER,
+  PATTERN_GROUPS,
+  resolveLinkFamily,
+  resolvePrimaryPatternGroup
+} from './tokens';
 import { StationType, inferStationType } from './icons';
 import {
   Point,
   CompassDir,
   HexNormalDir,
+  OrientedBox,
+  obbCorners,
   hexToPx,
   stepCompass,
   slotOffsets,
@@ -15,6 +27,7 @@ import {
   buildFilletedPath,
   computeHexHullZone
 } from './lattice';
+import { PlacedLabelBox, resolveNonOverlappingLabels } from './label-placer';
 
 export type StationStyle = 'hub' | 'normal' | 'missing' | 'deprecated';
 
@@ -29,6 +42,8 @@ export interface HexStationNode {
   stationType: StationType;
   style: StationStyle;
   familyKey: LinkFamilyKey | 'hub';
+  patternKey: PatternGroupKey | 'hub';
+  preferredDir: CompassDir;
   isSeed?: boolean;
   isGhost?: boolean;
   rel?: string;
@@ -45,9 +60,11 @@ export interface HexTransitEdge {
   target: string;
   rel: string;
   familyKey: LinkFamilyKey;
+  patternKey: PatternGroupKey;
   style: EdgeStyleKey;
   dashed: boolean;
   laneOffset: number;
+  perpSign: number;
   pathD: string;
   spans: Array<[Point, Point]>;
   dockPoint: Point;
@@ -62,9 +79,12 @@ export interface HexTransitEdge {
 export interface HexZone {
   id: string;
   familyKey: LinkFamilyKey;
+  patternKey: PatternGroupKey;
   label: string;
   points: Point[];
   shade: 0 | 1 | 2;
+  preferredDir: CompassDir;
+  edgeMap: Partial<Record<HexNormalDir, [Point, Point]>>;
   labelPos: Point;
   labelAngle: number;
   labelAnchor: 'start' | 'middle' | 'end';
@@ -77,10 +97,21 @@ export interface HexFamilySummary {
   missingCount: number;
 }
 
+export interface HexPatternSummary {
+  patternKey: PatternGroupKey;
+  rtCode: string;
+  label: string;
+  accentFamily: LinkFamilyKey;
+  count: number;
+  missingCount: number;
+}
+
 export interface HexTopologyOptions {
   showMissingLinks?: boolean;
   showNonRtLinks?: boolean;
   report?: DiagnosticReport;
+  deducedPatternId?: string;
+  /** Ignored for layout stability; highlighting is handled in renderer/panel. */
   activePatternId?: string;
   activeFamilyFilter?: string | null;
   provenanceHistory?: RelationProvenance[];
@@ -91,7 +122,9 @@ export interface HexTopologyLayout {
   nodes: HexStationNode[];
   edges: HexTransitEdge[];
   zones: HexZone[];
+  activePatterns: HexPatternSummary[];
   activeFamilies: HexFamilySummary[];
+  labelBoxes: PlacedLabelBox[];
   nonRtCount: number;
   bounds: { minX: number; minY: number; width: number; height: number };
 }
@@ -102,6 +135,7 @@ interface PendingItem {
   targetId: string;
   rel: string;
   familyKey: LinkFamilyKey;
+  patternKey: PatternGroupKey;
   style: EdgeStyleKey;
   isGhost: boolean;
   linkType?: string;
@@ -117,9 +151,9 @@ const SECTOR_CONFIGS: Record<number, CompassDir[]> = {
   5: ['NE', 'E', 'SE', 'SW', 'NW'],
   6: ['NE', 'E', 'SE', 'SW', 'W', 'NW']
 };
-const EXTRA_SECTORS: CompassDir[] = ['N', 'S', 'NE', 'SE', 'SW', 'NW'];
+const OVERFLOW_SECTORS: CompassDir[] = ['N', 'S', 'NE', 'SE', 'SW', 'NW'];
 
-/** Extract a concise display label from a URI path or hostname. */
+/** Format a URI into a concise display label using its final path segment or hostname. */
 export function formatUriLabel(uri: string): string {
   try {
     const u = new URL(uri);
@@ -138,24 +172,24 @@ function uprightAngle(dx: number, dy: number): number {
 }
 
 function compassLabelOffset(dir: CompassDir, radius: number): { offset: Point; anchor: 'start' | 'middle' | 'end' } {
-  const pad = radius + 11;
+  const pad = radius + 13;
   switch (dir) {
     case 'E':
       return { offset: [pad, 4], anchor: 'start' };
     case 'W':
       return { offset: [-pad, 4], anchor: 'end' };
     case 'NE':
-      return { offset: [pad * 0.72, -pad * 0.72], anchor: 'start' };
+      return { offset: [pad * 0.78, -pad * 0.68], anchor: 'start' };
     case 'SE':
-      return { offset: [pad * 0.72, pad * 0.85], anchor: 'start' };
+      return { offset: [pad * 0.78, pad * 0.88], anchor: 'start' };
     case 'NW':
-      return { offset: [-pad * 0.72, -pad * 0.72], anchor: 'end' };
+      return { offset: [-pad * 0.78, -pad * 0.68], anchor: 'end' };
     case 'SW':
-      return { offset: [-pad * 0.72, pad * 0.85], anchor: 'end' };
+      return { offset: [-pad * 0.78, pad * 0.88], anchor: 'end' };
     case 'N':
       return { offset: [0, -pad - 2], anchor: 'middle' };
     case 'S':
-      return { offset: [0, pad + 6], anchor: 'middle' };
+      return { offset: [0, pad + 9], anchor: 'middle' };
   }
 }
 
@@ -176,7 +210,47 @@ function perpCompassStep(dir: CompassDir): CompassDir {
   }
 }
 
-/** Build a hex-lattice transit layout with family sectors, parallel edge lanes, and L0 hull zones. */
+function isPatternKey(id?: string): id is PatternGroupKey {
+  return !!id && id !== 'OTHER' && id in PATTERN_GROUPS;
+}
+
+function resolveRelevantPatterns(
+  visibleLinks: DiscoveredLink[],
+  report?: DiagnosticReport,
+  deducedPatternId?: string
+): Set<PatternGroupKey> {
+  const relevant = new Set<PatternGroupKey>();
+  let hasRtLinks = false;
+
+  for (const l of visibleLinks) {
+    const { isRt } = resolveLinkFamily(l.rel);
+    if (!isRt) continue;
+    hasRtLinks = true;
+    const pg = resolvePrimaryPatternGroup(l.rel);
+    if (pg !== 'OTHER') relevant.add(pg);
+  }
+
+  if (report) {
+    for (const pat of report.patterns) {
+      if ((pat.status === 'SATISFIED' || pat.status === 'PARTIAL') && isPatternKey(pat.patternId)) {
+        relevant.add(pat.patternId);
+      }
+    }
+  }
+
+  if (isPatternKey(deducedPatternId)) {
+    relevant.add(deducedPatternId);
+  }
+
+  if (!hasRtLinks && relevant.size === 0) {
+    relevant.add('PT-01');
+    relevant.add('PT-04');
+  }
+
+  return relevant;
+}
+
+/** Build a stable RT-Pattern hex-lattice transit layout with collision-free labels and L0 hull zones. */
 export function buildHexTopologyLayout(
   seedUri: string,
   links: DiscoveredLink[],
@@ -199,44 +273,48 @@ export function buildHexTopologyLayout(
     visibleLinks.push(l);
   }
 
-  // 2. Collect projected missing gaps
-  const missingRels: string[] = [];
+  // 2. Resolve relevant RT-Patterns purely from URI links & deduced pattern (ignoring activePatternId)
+  const relevantPatterns = resolveRelevantPatterns(visibleLinks, options.report, options.deducedPatternId);
+
+  // Collect missing relations for relevant patterns, assigned to canonical primary pattern homes
+  const missingEntries: Array<{ rel: string; patternKey: PatternGroupKey }> = [];
+  const seenMissing = new Set<string>();
   if (showMissing && options.report) {
-    const activePattern =
-      options.activePatternId && options.activePatternId !== 'ALL'
-        ? options.report.patterns.find(p => p.patternId === options.activePatternId)
-        : null;
-
-    const candidateRels = activePattern
-      ? [...activePattern.missingRequired, ...activePattern.missingRecommended]
-      : options.report.gaps.map(g => g.rel);
-
-    for (const rel of candidateRels) {
-      if (
-        !missingRels.includes(rel) &&
-        !visibleLinks.some(l => l.rel.toLowerCase() === rel.toLowerCase())
-      ) {
-        missingRels.push(rel);
+    for (const patKey of PATTERN_GROUP_ORDER) {
+      if (patKey === 'OTHER' || !relevantPatterns.has(patKey)) continue;
+      const patReport = options.report.patterns.find(p => p.patternId === patKey);
+      if (!patReport) continue;
+      for (const rel of [...patReport.missingRequired, ...patReport.missingRecommended]) {
+        const norm = rel.toLowerCase();
+        if (seenMissing.has(norm)) continue;
+        if (visibleLinks.some(l => l.rel.toLowerCase() === norm)) continue;
+        seenMissing.add(norm);
+        const owner = resolvePrimaryPatternGroup(rel);
+        missingEntries.push({
+          rel,
+          patternKey: owner === 'OTHER' ? patKey : owner
+        });
       }
     }
   }
 
-  // 3. Build pending edge items (resolving anchors for multi-hop)
+  // 3. Build pending edge items
   const knownTargets = new Set(visibleLinks.map(l => l.target));
   const pending: PendingItem[] = [];
 
   visibleLinks.forEach((l, idx) => {
     const { familyKey } = resolveLinkFamily(l.rel);
-    const isTransport =
-      familyKey === 'transport' || l.source === 'sitemap-xml';
+    const patternKey = resolvePrimaryPatternGroup(l.rel);
+    const isTransport = familyKey === 'transport' || l.source === 'sitemap-xml';
     const anchorMatch = l.anchor && l.anchor !== rootId && knownTargets.has(l.anchor) ? l.anchor : rootId;
-    if (anchorMatch === l.target) return; // skip self-loops
+    if (anchorMatch === l.target) return;
     pending.push({
       id: `edge-${idx}-${l.rel}`,
       sourceId: anchorMatch,
       targetId: l.target,
       rel: l.rel,
       familyKey,
+      patternKey,
       style: familyKey === 'deprecated' ? 'deprecated' : isTransport ? 'transport' : 'declared',
       isGhost: false,
       linkType: l.type,
@@ -245,15 +323,15 @@ export function buildHexTopologyLayout(
     });
   });
 
-  missingRels.forEach((rel, idx) => {
-    const { familyKey } = resolveLinkFamily(rel);
-    const ghostId = `ghost-${rel}`;
+  missingEntries.forEach((entry, idx) => {
+    const { familyKey } = resolveLinkFamily(entry.rel);
     pending.push({
-      id: `ghost-edge-${idx}-${rel}`,
+      id: `ghost-edge-${idx}-${entry.rel}`,
       sourceId: rootId,
-      targetId: ghostId,
-      rel,
+      targetId: `ghost-${entry.rel}`,
+      rel: entry.rel,
       familyKey,
+      patternKey: entry.patternKey,
       style: 'inferred',
       isGhost: true
     });
@@ -275,31 +353,29 @@ export function buildHexTopologyLayout(
     stationType: inferStationType('', rootId, true),
     style: 'hub',
     familyKey: 'hub',
+    patternKey: 'hub',
+    preferredDir: 'S',
     isSeed: true,
-    labelOffset: [0, HEX_GRID_TOKENS.hub_outer_r + 15],
+    labelOffset: [0, HEX_GRID_TOKENS.hub_outer_r + 16],
     labelAnchor: 'middle'
   };
   nodes.push(rootNode);
   nodeMap.set(rootId, rootNode);
 
-  // 5. Group top-level (direct from seed) items by familyKey
-  const directItems = pending.filter(p => p.sourceId === rootId);
-  const hopItems = pending.filter(p => p.sourceId !== rootId);
-
-  const familyBuckets = new Map<LinkFamilyKey, PendingItem[]>();
-
-  function addToBucket(item: PendingItem, famKey: LinkFamilyKey) {
-    const arr = familyBuckets.get(famKey) || [];
+  // 5. Group items by RT-Pattern subgroup & keep unreachable anchor chains promoted cleanly
+  const patternBuckets = new Map<PatternGroupKey, PendingItem[]>();
+  const addToBucket = (item: PendingItem, pk: PatternGroupKey) => {
+    const arr = patternBuckets.get(pk) || [];
     arr.push(item);
-    familyBuckets.set(famKey, arr);
+    patternBuckets.set(pk, arr);
+  };
+
+  for (const item of pending) {
+    if (item.sourceId === rootId) {
+      addToBucket(item, item.patternKey);
+    }
   }
 
-  for (const item of directItems) {
-    addToBucket(item, item.familyKey);
-  }
-
-  // Ensure every non-self-loop pending item is reachable from rootId;
-  // promote unreachable anchor heads to rootId so isolated chains/cycles render cleanly.
   function computeReachableFromRoot(): Set<string> {
     const adj = new Map<string, string[]>();
     for (const item of pending) {
@@ -321,40 +397,45 @@ export function buildHexTopologyLayout(
     return visited;
   }
 
-  let reachable = computeReachableFromRoot();
-  while (true) {
-    const idx = hopItems.findIndex(it => !reachable.has(it.sourceId));
-    if (idx === -1) break;
-    const [promoted] = hopItems.splice(idx, 1);
-    promoted.sourceId = rootId;
-    directItems.push(promoted);
-    addToBucket(promoted, promoted.familyKey);
-    reachable = computeReachableFromRoot();
+  let promoted = true;
+  while (promoted) {
+    promoted = false;
+    const reachable = computeReachableFromRoot();
+    for (const item of pending) {
+      if (!reachable.has(item.sourceId)) {
+        item.sourceId = rootId;
+        addToBucket(item, item.patternKey);
+        promoted = true;
+        break;
+      }
+    }
   }
 
-  // Only populated families get sectors & zones
-  const populatedKeys = Array.from(familyBuckets.keys());
-  const sectorList: CompassDir[] =
-    populatedKeys.length <= 6
-      ? SECTOR_CONFIGS[populatedKeys.length] || []
-      : [...SECTOR_CONFIGS[6], ...EXTRA_SECTORS.slice(0, populatedKeys.length - 6)];
+  const hopItems = pending.filter(p => p.sourceId !== rootId);
 
-  const familySector = new Map<LinkFamilyKey, CompassDir>();
-  populatedKeys.forEach((fk, i) => {
-    familySector.set(fk, sectorList[i] || 'E');
+  // Deterministic canonical order PT-01..PT-09, OTHER
+  const populatedPatterns = PATTERN_GROUP_ORDER.filter(pk => patternBuckets.has(pk));
+  const sectorList: CompassDir[] =
+    populatedPatterns.length <= 6
+      ? SECTOR_CONFIGS[populatedPatterns.length] || []
+      : [...SECTOR_CONFIGS[6], ...OVERFLOW_SECTORS.slice(0, populatedPatterns.length - 6)];
+
+  const patternSector = new Map<PatternGroupKey, CompassDir>();
+  populatedPatterns.forEach((pk, i) => {
+    patternSector.set(pk, sectorList[i] || 'E');
   });
 
-  const zoneMembers = new Map<LinkFamilyKey, Point[]>();
+  const zoneMembers = new Map<PatternGroupKey, Point[]>();
 
   function reserveCell(startCol: number, startRow: number, dir: CompassDir, preferredRadius: number): [number, number] {
     const perp = perpCompassStep(dir);
-    for (let ring = 0; ring < 12; ring++) {
-      const dist = preferredRadius + Math.floor(ring / 3) * 2;
-      const lateralOffsets = [0, 1, -1, 2, -2, 3, -3];
-      for (const lat of lateralOffsets) {
+    const lateralSteps = [0, 3, -3, 6, -6, 9, -9];
+    for (let ring = 0; ring < 8; ring++) {
+      const dist = preferredRadius + ring * 2;
+      for (const lat of lateralSteps) {
         let [c, r] = stepCompass(startCol, startRow, dir, dist);
         if (lat !== 0) {
-          [c, r] = stepCompass(c, r, perp, lat * 2);
+          [c, r] = stepCompass(c, r, perp, lat);
         }
         const key = `${Math.round(c * 10)},${Math.round(r * 10)}`;
         if (!occupied.has(key)) {
@@ -363,16 +444,16 @@ export function buildHexTopologyLayout(
         }
       }
     }
-    const [fc, fr] = stepCompass(startCol, startRow, dir, preferredRadius + 6);
+    const [fc, fr] = stepCompass(startCol, startRow, dir, preferredRadius + 16);
     occupied.add(`${Math.round(fc * 10)},${Math.round(fr * 10)}`);
     return [fc, fr];
   }
 
-  // 6. Place direct target nodes per populated family
-  populatedKeys.forEach((fk, famIdx) => {
-    const items = familyBuckets.get(fk) || [];
-    const dir = familySector.get(fk) || 'E';
-    const baseDist = famIdx >= 6 ? 5 : 3;
+  // 6. Place direct target nodes per relevant RT-Pattern subgroup (base step 4, overflow step 7)
+  populatedPatterns.forEach((pk, patIdx) => {
+    const items = patternBuckets.get(pk) || [];
+    const dir = patternSector.get(pk) || 'E';
+    const baseDist = patIdx >= 6 ? 7 : 4;
     const pts: Point[] = [];
 
     const uniqueTargets: PendingItem[] = [];
@@ -394,7 +475,9 @@ export function buildHexTopologyLayout(
       const [col, row] = reserveCell(0, 0, dir, stepDist);
       const [x, y] = hexToPx(col, row, gridR);
       const { offset, anchor } = compassLabelOffset(dir, HEX_GRID_TOKENS.node_r);
-      const prov = options.provenanceHistory?.find(p => p.targetUri === it.targetId || p.rel.toLowerCase() === it.rel.toLowerCase());
+      const prov = options.provenanceHistory?.find(
+        p => p.targetUri === it.targetId || p.rel.toLowerCase() === it.rel.toLowerCase()
+      );
 
       const node: HexStationNode = {
         id: it.targetId,
@@ -406,7 +489,9 @@ export function buildHexTopologyLayout(
         y,
         stationType: inferStationType(it.rel, it.targetId, false),
         style: it.isGhost ? 'missing' : it.style === 'deprecated' ? 'deprecated' : 'normal',
-        familyKey: fk,
+        familyKey: it.familyKey,
+        patternKey: pk,
+        preferredDir: dir,
         isGhost: it.isGhost,
         rel: it.rel,
         badge: it.isGhost ? '?' : undefined,
@@ -420,7 +505,7 @@ export function buildHexTopologyLayout(
       pts.push([x, y]);
     });
 
-    zoneMembers.set(fk, pts);
+    zoneMembers.set(pk, pts);
   });
 
   // 7. Place multi-hop anchor nodes outward along parent sector (cycle-safe, maxDepth=3)
@@ -446,11 +531,20 @@ export function buildHexTopologyLayout(
       progress = true;
 
       if (!nodeMap.has(it.targetId)) {
-        const parentFamily = parent.familyKey === 'hub' ? it.familyKey : parent.familyKey;
-        const dir = familySector.get(parentFamily) || familySector.get(it.familyKey) || 'E';
+        const targetPatternKey =
+          it.patternKey !== 'OTHER'
+            ? it.patternKey
+            : parent.patternKey === 'hub'
+              ? it.patternKey
+              : parent.patternKey;
+        const zoneKey = parent.patternKey === 'hub' ? it.patternKey : parent.patternKey;
+        const dir = patternSector.get(zoneKey) || patternSector.get(it.patternKey) || 'E';
         const [col, row] = reserveCell(parent.col, parent.row, dir, 3);
         const [x, y] = hexToPx(col, row, gridR);
         const { offset, anchor } = compassLabelOffset(dir, HEX_GRID_TOKENS.node_r);
+        const prov = options.provenanceHistory?.find(
+          p => p.targetUri === it.targetId || p.rel.toLowerCase() === it.rel.toLowerCase()
+        );
 
         const hopNode: HexStationNode = {
           id: it.targetId,
@@ -462,9 +556,12 @@ export function buildHexTopologyLayout(
           y,
           stationType: inferStationType(it.rel, it.targetId, false),
           style: it.style === 'deprecated' ? 'deprecated' : 'normal',
-          familyKey: parentFamily,
+          familyKey: it.familyKey,
+          patternKey: targetPatternKey,
+          preferredDir: dir,
           rel: it.rel,
           source: it.sourceKind,
+          provenance: prov?.source,
           labelOffset: offset,
           labelAnchor: anchor
         };
@@ -472,14 +569,14 @@ export function buildHexTopologyLayout(
         nodeMap.set(hopNode.id, hopNode);
         depthMap.set(hopNode.id, parentDepth + 1);
 
-        const bucketPts = zoneMembers.get(parentFamily) || [];
+        const bucketPts = zoneMembers.get(zoneKey) || [];
         bucketPts.push([x, y]);
-        zoneMembers.set(parentFamily, bucketPts);
+        zoneMembers.set(zoneKey, bucketPts);
       }
     }
   }
 
-  // 8. Route edges & bundle parallel corridors (canonical undirected pairing prevents bidirectional overlap)
+  // 8. Route edges & bundle parallel corridors
   const pairGroups = new Map<string, PendingItem[]>();
   for (const it of pending) {
     if (!nodeMap.has(it.sourceId) || !nodeMap.has(it.targetId)) continue;
@@ -525,14 +622,16 @@ export function buildHexTopologyLayout(
         target: it.targetId,
         rel: it.rel,
         familyKey: it.familyKey,
+        patternKey: it.patternKey,
         style: it.style,
         dashed: it.style === 'inferred' || it.style === 'deprecated',
         laneOffset,
+        perpSign,
         pathD: d,
         spans,
         dockPoint: trimmed[trimmed.length - 1],
         labelText: `rel=${relDisplay}`,
-        labelPos: [lx + nx * 10 * perpSign, ly + ny * 10 * perpSign],
+        labelPos: [lx + nx * 13 * perpSign, ly + ny * 13 * perpSign],
         labelAngle: uprightAngle(sdx, sdy),
         linkType: it.linkType,
         profile: it.profile,
@@ -541,39 +640,61 @@ export function buildHexTopologyLayout(
     });
   });
 
-  // 9. Compute L0 Monochrome Honeycomb Zones for populated families
+  // 9. Compute L0 Monochrome Honeycomb Zones for populated RT-Patterns
   const zones: HexZone[] = [];
-  zoneMembers.forEach((pts, fk) => {
+  zoneMembers.forEach((pts, pk) => {
     if (pts.length === 0) return;
-    const { points, edgeMap } = computeHexHullZone(pts, gridR, 0.85);
-    const dir = familySector.get(fk) || 'E';
+    const { points, edgeMap } = computeHexHullZone(pts, gridR, 0.95);
+    const dir = patternSector.get(pk) || 'E';
     const preferredEdge: HexNormalDir = dir === 'N' ? 'NE' : dir === 'S' ? 'SE' : dir;
     const edge = edgeMap[preferredEdge] || edgeMap.NE || edgeMap.NW || [points[0], points[1]];
     const ex = 0.5 * (edge[0][0] + edge[1][0]);
     const ey = 0.5 * (edge[0][1] + edge[1][1]);
     const edx = edge[1][0] - edge[0][0];
     const edy = edge[1][1] - edge[0][1];
+    const pDef = PATTERN_GROUPS[pk];
 
     zones.push({
-      id: `zone-${fk}`,
-      familyKey: fk,
-      label: LINK_FAMILIES[fk].shortLabel,
+      id: `zone-${pk}`,
+      familyKey: pDef.accentFamily,
+      patternKey: pk,
+      label: pDef.shortLabel,
       points,
       shade: 0,
-      labelPos: [ex, ey - 6],
+      preferredDir: dir,
+      edgeMap,
+      labelPos: [ex, ey - 14],
       labelAngle: uprightAngle(edx, edy),
       labelAnchor: 'middle'
     });
   });
 
-  // 10. Summarize active families across all routed edges
-  const summaryKeys: LinkFamilyKey[] = [...populatedKeys];
+  // 10. Resolve non-overlapping labels across nodes, edges, and zones
+  const { labelBoxes } = resolveNonOverlappingLabels(nodes, edges, zones);
+
+  // 11. Summarize active RT-Patterns (and retain family summaries)
+  const summaryPatternKeys = PATTERN_GROUP_ORDER.filter(
+    pk => populatedPatterns.includes(pk) || edges.some(e => e.patternKey === pk)
+  );
+  const activePatterns: HexPatternSummary[] = summaryPatternKeys.map(pk => {
+    const patEdges = edges.filter(e => e.patternKey === pk);
+    const missingCount = patEdges.filter(e => e.style === 'inferred').length;
+    const def = PATTERN_GROUPS[pk];
+    return {
+      patternKey: pk,
+      rtCode: def.rtCode,
+      label: def.label,
+      accentFamily: def.accentFamily,
+      count: patEdges.length - missingCount,
+      missingCount
+    };
+  });
+
+  const famKeys: LinkFamilyKey[] = [];
   for (const e of edges) {
-    if (!summaryKeys.includes(e.familyKey)) {
-      summaryKeys.push(e.familyKey);
-    }
+    if (!famKeys.includes(e.familyKey)) famKeys.push(e.familyKey);
   }
-  const activeFamilies: HexFamilySummary[] = summaryKeys.map(fk => {
+  const activeFamilies: HexFamilySummary[] = famKeys.map(fk => {
     const famEdges = edges.filter(e => e.familyKey === fk);
     const missingCount = famEdges.filter(e => e.style === 'inferred').length;
     return {
@@ -584,24 +705,33 @@ export function buildHexTopologyLayout(
     };
   });
 
-  // 11. Compute label-aware bounding box
+  // 12. Compute label-aware bounding box across nodes, zone vertices, and placed label OBBs
   let minX = -80;
   let minY = -80;
   let maxX = 80;
   let maxY = 80;
 
   for (const n of nodes) {
-    minX = Math.min(minX, n.x - 90);
-    maxX = Math.max(maxX, n.x + 90);
-    minY = Math.min(minY, n.y - 55);
-    maxY = Math.max(maxY, n.y + 60);
+    const r = n.style === 'hub' ? HEX_GRID_TOKENS.hub_outer_r : HEX_GRID_TOKENS.node_r;
+    minX = Math.min(minX, n.x - r - 24);
+    maxX = Math.max(maxX, n.x + r + 24);
+    minY = Math.min(minY, n.y - r - 24);
+    maxY = Math.max(maxY, n.y + r + 24);
   }
   for (const z of zones) {
     for (const [zx, zy] of z.points) {
-      minX = Math.min(minX, zx - 28);
-      maxX = Math.max(maxX, zx + 28);
-      minY = Math.min(minY, zy - 28);
-      maxY = Math.max(maxY, zy + 28);
+      minX = Math.min(minX, zx - 24);
+      maxX = Math.max(maxX, zx + 24);
+      minY = Math.min(minY, zy - 24);
+      maxY = Math.max(maxY, zy + 24);
+    }
+  }
+  for (const { box } of labelBoxes) {
+    for (const [cx, cy] of obbCorners(box)) {
+      minX = Math.min(minX, cx - 24);
+      maxX = Math.max(maxX, cx + 24);
+      minY = Math.min(minY, cy - 24);
+      maxY = Math.max(maxY, cy + 24);
     }
   }
 
@@ -610,7 +740,9 @@ export function buildHexTopologyLayout(
     nodes,
     edges,
     zones,
+    activePatterns,
     activeFamilies,
+    labelBoxes,
     nonRtCount,
     bounds: {
       minX: Math.round(minX),
