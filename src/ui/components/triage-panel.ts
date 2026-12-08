@@ -506,7 +506,8 @@ export function createTriagePanel(
                 </a>
               `).join('')}
               <a href="${activePatternDef.docUrl}" target="_blank" rel="noopener noreferrer" class="hud-standard-link" title="Open ${activePatternDef.rtCode} documentation on radical-transparency.net">
-                <span>${activePatternDef.rtCode} on radical-transparency.net ↗</span>
+                <span>${activePatternDef.rtCode} on radical-transparency.net</span>
+                <span class="ext-icon">↗</span>
               </a>
             </div>
           </div>
@@ -900,8 +901,10 @@ export function createTriagePanel(
 
     // Wire Apply and Sync
     panel.querySelector('#btn-apply-and-sync')?.addEventListener('click', () => {
+      const stateNow = store.getState();
+      const syncedLabel = getPatternById(stateNow.activePatternId)?.rtCode || stateNow.activePatternId;
       store.toggleIntakeReview(false);
-      showToast('Pattern Synchronized', `Active pattern ${state.activePatternId} applied to ER workspace.`, 'success');
+      showToast('Pattern Synchronized', `Active pattern ${syncedLabel} applied to ER workspace.`, 'success');
     });
 
     // Wire Smart Suggestions Chips

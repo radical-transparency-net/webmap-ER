@@ -13,4 +13,18 @@ describe('UI Layout & View Mode Switching', () => {
     store.setViewMode('extended-triage');
     expect(container.querySelector('.split-container')?.classList.contains('mode-extended-triage')).toBe(true);
   });
+
+  it('should open Pattern Reference modal when #btn-pattern-docs is clicked in layout', () => {
+    const container = document.createElement('div');
+    const store = new AppStore();
+    initLayout(container, store);
+
+    const docsBtn = container.querySelector('#btn-pattern-docs') as HTMLButtonElement | null;
+    expect(docsBtn).not.toBeNull();
+    docsBtn?.click();
+
+    const dialog = container.querySelector('[role="dialog"]');
+    expect(dialog).not.toBeNull();
+    expect(dialog?.textContent).toContain('RT-P01');
+  });
 });

@@ -52,7 +52,7 @@ export function createHeader(
           <span class="segment-label">Graph</span>
         </button>
       </div>
-      <button id="btn-pattern-docs" class="btn btn-secondary" title="Search Radical Transparency Pattern Reference">
+      <button id="btn-pattern-docs" class="btn btn-secondary" title="Search Radical Transparency Pattern Reference" aria-label="Open Pattern Docs">
         ${iconBookOpen('', 15)}
         <span class="btn-text-full">Pattern Docs</span>
         <span class="btn-text-short">Docs</span>

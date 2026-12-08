@@ -287,7 +287,7 @@ body {
   .btn-text-short {
     display: none;
   }
-  #btn-export, #btn-share {
+  #btn-pattern-docs, #btn-export, #btn-share {
     padding: 0.4rem 0.55rem;
   }
   .app-header {

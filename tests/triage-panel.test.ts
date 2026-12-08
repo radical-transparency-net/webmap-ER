@@ -156,4 +156,134 @@ describe('Triage Panel Telemetry HUD & Questionnaire', () => {
     expect(updatedCard.getAttribute('data-question-rel')).toBe('cite-as');
     expect(scrollSpy).toHaveBeenCalledTimes(2);
   });
+
+  it('should wire #btn-hud-pattern-docs and include active pattern docUrl in .hud-standards-list', () => {
+    const store = new AppStore();
+    store.setSeedUri('https://example.org/dataset');
+    store.setActivePatternId('PT-01');
+    const onOpenDocs = vi.fn();
+    const panel = createTriagePanel(store, onOpenDocs);
+
+    const hudDocsBtn = panel.querySelector('#btn-hud-pattern-docs') as HTMLButtonElement | null;
+    expect(hudDocsBtn).not.toBeNull();
+    hudDocsBtn?.click();
+    expect(onOpenDocs).toHaveBeenCalledWith('PT-01');
+
+    const standardsList = panel.querySelector('.hud-standards-list');
+    const rtDocLink = standardsList?.querySelector('a[href="https://radical-transparency.net/#/patterns/rt-p01"]');
+    expect(rtDocLink).not.toBeNull();
+    expect(rtDocLink?.textContent).toContain('RT-P01 on radical-transparency.net');
+  });
+
+  it('should wire inline .btn-open-pattern-detail in empty state to open Pattern Docs for that pattern', () => {
+    const store = new AppStore();
+    const onOpenDocs = vi.fn();
+    const panel = createTriagePanel(store, onOpenDocs);
+
+    const detailBtn = panel.querySelector('.btn-open-pattern-detail[data-pattern-id="RT-P04"]') as HTMLButtonElement | null;
+    expect(detailBtn).not.toBeNull();
+    detailBtn?.click();
+    expect(onOpenDocs).toHaveBeenCalledWith('RT-P04');
+  });
+
+  it('should update selected link target in place via #btn-inspector-save without losing sibling links sharing the same rel', () => {
+    const store = new AppStore();
+    store.setSeedUri('https://example.org/dataset');
+    store.answerQuestionWithProvenance('q1', 'describedby', 'https://example.org/meta-a.jsonld', 'HUMAN');
+    store.answerQuestionWithProvenance('q2', 'describedby', 'https://example.org/meta-b.ttl', 'HUMAN');
+    const panel = createTriagePanel(store);
+
+    store.setSelectedNode('https://example.org/meta-a.jsonld');
+    const input = panel.querySelector('#inspector-uri-input') as HTMLInputElement | null;
+    const saveBtn = panel.querySelector('#btn-inspector-save') as HTMLButtonElement | null;
+    expect(input).not.toBeNull();
+    expect(saveBtn).not.toBeNull();
+
+    if (input) input.value = 'https://example.org/meta-a-updated.jsonld';
+    saveBtn?.click();
+
+    const links = store.getState().links;
+    expect(links.filter(l => l.rel === 'describedby').length).toBe(2);
+    expect(links.some(l => l.target === 'https://example.org/meta-a-updated.jsonld')).toBe(true);
+    expect(links.some(l => l.target === 'https://example.org/meta-b.ttl')).toBe(true);
+    expect(links.some(l => l.target === 'https://example.org/meta-a.jsonld')).toBe(false);
+  });
+
+  it('should display rtCode in #btn-apply-and-sync toast rather than PT-XX', () => {
+    const store = new AppStore();
+    store.setSeedUri('https://example.org/dataset');
+    store.setActivePatternId('PT-04');
+    store.toggleIntakeReview(true);
+    const panel = createTriagePanel(store);
+
+    const syncBtn = panel.querySelector('#btn-apply-and-sync') as HTMLButtonElement | null;
+    expect(syncBtn).not.toBeNull();
+    syncBtn?.click();
+
+    const toasts = Array.from(document.body.querySelectorAll('.toast-desc')).map(el => el.textContent || '');
+    expect(toasts.some(t => t.includes('RT-P04') && !t.includes('PT-04'))).toBe(true);
+  });
+
+  it('should preserve Link header metadata and ingest sitemap signposting links during runDiagnosisForUri', async () => {
+    const seedUrl = 'https://example.org/datasets/marine-1';
+    const fetchSpy = vi.spyOn(window, 'fetch').mockImplementation(async (input) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (url === seedUrl) {
+        return new Response('<html></html>', {
+          status: 200,
+          headers: {
+            'content-type': 'text/html',
+            'Link': '<https://example.org/meta/marine-1.jsonld>; rel="describedby"; type="application/ld+json"; profile="https://w3id.org/ro/crate/1.1"'
+          }
+        });
+      }
+      if (url === 'https://example.org/robots.txt') {
+        return new Response('User-agent: *\nSitemap: https://example.org/sitemap.xml\n', {
+          status: 200,
+          headers: { 'content-type': 'text/plain' }
+        });
+      }
+      if (url === 'https://example.org/sitemap.xml') {
+        return new Response(
+          `<?xml version="1.0" encoding="UTF-8"?>
+           <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
+             <url>
+               <loc>${seedUrl}</loc>
+               <xhtml:link rel="item" href="https://example.org/datasets/marine-1/part.csv" type="text/csv" />
+             </url>
+           </urlset>`,
+          { status: 200, headers: { 'content-type': 'application/xml' } }
+        );
+      }
+      return new Response('', { status: 404 });
+    });
+
+    try {
+      const store = new AppStore();
+      const panel = createTriagePanel(store);
+      const seedInput = panel.querySelector('#seed-uri-input') as HTMLInputElement;
+      seedInput.value = seedUrl;
+      const extractBtn = panel.querySelector('#btn-extract') as HTMLButtonElement;
+      extractBtn.click();
+
+      await vi.waitFor(() => {
+        const links = store.getState().links;
+        expect(links.some(l => l.target === 'https://example.org/meta/marine-1.jsonld')).toBe(true);
+        expect(links.some(l => l.target === 'https://example.org/datasets/marine-1/part.csv')).toBe(true);
+      });
+
+      const links = store.getState().links;
+      const headerLink = links.find(l => l.target === 'https://example.org/meta/marine-1.jsonld');
+      expect(headerLink?.source).toBe('link-header');
+      expect(headerLink?.type).toBe('application/ld+json');
+      expect(headerLink?.profile).toBe('https://w3id.org/ro/crate/1.1');
+
+      const sitemapLink = links.find(l => l.target === 'https://example.org/datasets/marine-1/part.csv');
+      expect(sitemapLink?.rel).toBe('item');
+      expect(sitemapLink?.source).toBe('sitemap-xml');
+      expect(sitemapLink?.type).toBe('text/csv');
+    } finally {
+      fetchSpy.mockRestore();
+    }
+  });
 });
