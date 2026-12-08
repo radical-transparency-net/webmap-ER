@@ -63,9 +63,21 @@ describe('60-deg Hex-Lace 5-Layer SVG Renderer', () => {
     expect(svgPt01.querySelector('[data-zone-pattern="PT-05"]')?.getAttribute('opacity')).toBe('0.3');
     expect(svgPt01.querySelector('[data-rel="describedby"]')?.getAttribute('opacity')).toBe('1');
     expect(svgPt01.querySelector('[data-rel="service-desc"]')?.getAttribute('opacity')).toBe('0.22');
+    expect(svgPt01.querySelector('[data-rel-label="service-desc"]')?.getAttribute('opacity')).toBe('0.22');
+    expect(svgPt01.querySelector('[data-node-id="https://example.org/api/openapi.json"]')?.getAttribute('opacity')).toBe('0.28');
+    expect(svgPt01.querySelector('[data-node-label="https://example.org/api/openapi.json"]')?.getAttribute('opacity')).toBe('0.28');
 
     // Absent pattern PT-09: nothing dims
     const svgAbsent = renderHexLaceGraph(container, layout, {}, { highlightedPatternKey: 'PT-09' });
     expect(svgAbsent.querySelector('[data-zone-pattern="PT-05"]')?.getAttribute('opacity')).toBe('1');
+
+    // 'ALL' and null keep all zones and edges at opacity 1
+    const svgAll = renderHexLaceGraph(container, layout, {}, { highlightedPatternKey: 'ALL' });
+    expect(svgAll.querySelector('[data-zone-pattern="PT-05"]')?.getAttribute('opacity')).toBe('1');
+    expect(svgAll.querySelector('[data-rel="service-desc"]')?.getAttribute('opacity')).toBe('1');
+
+    const svgNull = renderHexLaceGraph(container, layout, {}, { highlightedPatternKey: null });
+    expect(svgNull.querySelector('[data-zone-pattern="PT-05"]')?.getAttribute('opacity')).toBe('1');
+    expect(svgNull.querySelector('[data-rel="service-desc"]')?.getAttribute('opacity')).toBe('1');
   });
 });

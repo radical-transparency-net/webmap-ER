@@ -44,7 +44,7 @@ describe('Graph Visualizer Model', () => {
     expect(store.getState().ui.selectedNodeId).toBe('https://w3id.org/ro/crate/1.1');
   });
 
-  it('toggles Non-RT links, renders active family legend pills, and supports zoom controls', () => {
+  it('toggles Non-RT links, renders active pattern legend pills, and supports zoom controls', () => {
     const store = new AppStore();
     store.setSeedUri('https://example.org/dataset');
     store.answerQuestionWithProvenance('q1', 'profile', 'https://w3id.org/ro/crate/1.1', 'HUMAN');
@@ -70,16 +70,20 @@ describe('Graph Visualizer Model', () => {
     expect(panel.querySelector('[data-legend-pattern="OTHER"]')).not.toBeNull();
 
     // Pattern legend highlighting (store defaults activePatternId to PT-01, so PT-01 starts active)
+    document.body.appendChild(panel);
     const pt01Pill = panel.querySelector('[data-legend-pattern="PT-01"]') as HTMLButtonElement;
     expect(pt01Pill).not.toBeNull();
     expect(pt01Pill.getAttribute('aria-pressed')).toBe('true');
     pt01Pill.click();
     const unpressedPill = panel.querySelector('[data-legend-pattern="PT-01"]') as HTMLButtonElement;
     expect(unpressedPill).not.toBeNull();
+    expect(document.activeElement).toBe(unpressedPill);
     expect(unpressedPill.classList.contains('active')).toBe(false);
     expect(unpressedPill.getAttribute('aria-pressed')).toBe('false');
     unpressedPill.click();
     expect(panel.querySelector('[data-legend-pattern="PT-01"]')?.getAttribute('aria-pressed')).toBe('true');
+    expect(document.activeElement).toBe(panel.querySelector('[data-legend-pattern="PT-01"]'));
+    panel.remove();
 
     // Zoom buttons
     expect(panel.querySelector('#btn-zoom-in')).not.toBeNull();
@@ -143,5 +147,40 @@ describe('Graph Visualizer Model', () => {
     store.setActivePatternId('PT-09');
     expect(getPos('https://w3id.org/ro/crate/1.1')).toBe(initialProfilePos);
     expect(getPos('https://example.org/meta.jsonld')).toBe(initialMetaPos);
+  });
+
+  it('preserves deducedPatternId invariance and node/edge/zone counts when activePatternId changes after setIntakeSummary', () => {
+    const store = new AppStore();
+    store.setSeedUri('https://example.org/dataset');
+    store.answerQuestionWithProvenance('q1', 'describedby', 'https://example.org/meta.jsonld', 'HUMAN');
+    store.setIntakeSummary({
+      recommendedPatternId: 'PT-01',
+      confidence: 'high',
+      scorePercent: 80,
+      rationale: 'Deduced',
+      skippedCount: 0,
+      totalCount: 1,
+      auditLog: []
+    });
+
+    const panel = createGraphPanel(store);
+    const snapshot = () => ({
+      nodes: Array.from(panel.querySelectorAll('[data-node-id]')).map(el => ({
+        id: el.getAttribute('data-node-id'),
+        transform: el.getAttribute('transform')
+      })),
+      edgeCount: panel.querySelectorAll('.transit-edge-group').length,
+      zoneCount: panel.querySelectorAll('[data-zone-pattern]').length
+    });
+
+    const initial = snapshot();
+    expect(initial.nodes.some(n => n.id === 'ghost-profile')).toBe(true);
+
+    store.setActivePatternId('PT-09');
+    expect(store.getState().intakeSummary?.deducedPatternId).toBe('PT-01');
+    expect(snapshot()).toEqual(initial);
+
+    store.setActivePatternId('ALL');
+    expect(snapshot()).toEqual(initial);
   });
 });

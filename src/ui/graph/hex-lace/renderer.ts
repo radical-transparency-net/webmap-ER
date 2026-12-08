@@ -157,7 +157,7 @@ export function renderHexLaceGraph(
       layout.activePatterns.some(p => p.patternKey === rawHighlight));
   const sharedRels = hasActiveHighlight ? getRelationsForPattern(rawHighlight!) : new Set<string>();
   const edgeHighlighted = (edge: HexTransitEdge) =>
-    !hasActiveHighlight || edge.patternKey === rawHighlight || sharedRels.has(edge.rel.toLowerCase());
+    !hasActiveHighlight || edge.patternKey === rawHighlight || sharedRels.has(edge.rel.trim().toLowerCase());
   const isNodeHighlighted = (node: HexStationNode) =>
     !hasActiveHighlight ||
     !!node.isSeed ||
@@ -360,7 +360,7 @@ export function renderHexLaceGraph(
     const dimmed = hasActiveHighlight && !edgeHighlighted(edge);
     const transform = `translate(${fmt(edge.labelPos[0])}, ${fmt(edge.labelPos[1])}) rotate(${fmt(edge.labelAngle)})`;
 
-    const lg = el('g', { opacity: dimmed ? '0.22' : fmt(st.label_opacity) });
+    const lg = el('g', { 'data-rel-label': edge.rel, opacity: dimmed ? '0.22' : fmt(st.label_opacity) });
     const hTxt = el('text', { class: 'rel-label-halo', 'text-anchor': 'middle', transform });
     hTxt.textContent = edge.labelText;
     const fTxt = el('text', { class: 'rel-label', 'text-anchor': 'middle', fill: color, transform });
@@ -376,7 +376,7 @@ export function renderHexLaceGraph(
     const ly = node.y + node.labelOffset[1];
     const display = displayNodeLabel(node.label);
 
-    const lg = el('g', { opacity: dimmed ? '0.28' : '1' });
+    const lg = el('g', { 'data-node-label': node.id, opacity: dimmed ? '0.28' : '1' });
     const hTxt = el('text', { class: 'uri-label-halo', x: fmt(lx), y: fmt(ly), 'text-anchor': node.labelAnchor });
     hTxt.textContent = display;
     const fTxt = el('text', { class: 'uri-label', x: fmt(lx), y: fmt(ly), 'text-anchor': node.labelAnchor });

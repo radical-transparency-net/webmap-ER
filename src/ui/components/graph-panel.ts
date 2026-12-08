@@ -17,6 +17,7 @@ export function createGraphPanel(store: AppStore): HTMLElement {
   panel.className = 'graph-panel';
 
   let manualPatternFilter: PatternGroupKey | 'NONE' | null = null;
+  let pendingFocusPattern: PatternGroupKey | null = null;
   let lastSeedUri = '';
   let lastActivePatternId = '';
   let zoomScale = 1;
@@ -57,7 +58,7 @@ export function createGraphPanel(store: AppStore): HTMLElement {
       showMissingLinks,
       showNonRtLinks,
       report,
-      deducedPatternId: state.intakeSummary?.recommendedPatternId,
+      deducedPatternId: state.intakeSummary?.deducedPatternId ?? state.intakeSummary?.recommendedPatternId,
       provenanceHistory: state.provenanceHistory
     });
 
@@ -267,9 +268,16 @@ export function createGraphPanel(store: AppStore): HTMLElement {
         const pk = pill.getAttribute('data-legend-pattern') as PatternGroupKey | null;
         if (!pk) return;
         manualPatternFilter = effectiveHighlight === pk ? (storeHighlight ? 'NONE' : null) : pk;
+        pendingFocusPattern = pk;
         render();
       });
     });
+
+    if (pendingFocusPattern) {
+      const target = panel.querySelector(`[data-legend-pattern="${pendingFocusPattern}"]`) as HTMLElement | null;
+      pendingFocusPattern = null;
+      target?.focus();
+    }
   }
 
   subscribeTheme(render);

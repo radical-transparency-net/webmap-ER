@@ -18,6 +18,7 @@ export interface RelationProvenance {
 
 export interface IntakeSummaryState {
   recommendedPatternId: string;
+  deducedPatternId?: string;
   confidence: 'high' | 'medium' | 'low';
   scorePercent: number;
   rationale: string;
@@ -281,7 +282,9 @@ export class AppStore {
   }
 
   public setIntakeSummary(summary: IntakeSummaryState | undefined): void {
-    this.state.intakeSummary = summary;
+    this.state.intakeSummary = summary
+      ? { ...summary, deducedPatternId: summary.deducedPatternId ?? summary.recommendedPatternId }
+      : undefined;
     this.notify();
   }
 
