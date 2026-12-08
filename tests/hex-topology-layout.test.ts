@@ -173,4 +173,41 @@ describe('Hex-Lace Dynamic Topology Layout', () => {
     // Anchored cite-as belongs to 'identity' family and must appear in activeFamilies
     expect(layout.activeFamilies.map(f => f.familyKey)).toContain('identity');
   });
+
+  it('falls back unmatched anchors to rootId, skips self-loops, and computes bounds containing all nodes and zones', () => {
+    const seed = 'https://example.org/ds';
+    const links: DiscoveredLink[] = [
+      { target: 'https://example.org/doc', rel: 'describedby', anchor: 'https://example.org/not-in-links', source: 'linkset' },
+      { target: seed, rel: 'self', source: 'link-header' },
+      { target: 'https://example.org/doc', rel: 'canonical', anchor: 'https://example.org/doc', source: 'linkset' }
+    ];
+    const layout = buildHexTopologyLayout(seed, links, { showMissingLinks: false });
+
+    // Self-loops (seed -> seed and doc -> doc) must be skipped; unmatched anchor attaches from seed
+    expect(layout.edges).toHaveLength(1);
+    expect(layout.edges[0].source).toBe(seed);
+    expect(layout.edges[0].target).toBe('https://example.org/doc');
+    expect(layout.edges[0].rel).toBe('describedby');
+
+    // Valid bounds containing every node and zone hull vertex
+    expect(layout.bounds.width).toBeGreaterThan(0);
+    expect(layout.bounds.height).toBeGreaterThan(0);
+    const maxX = layout.bounds.minX + layout.bounds.width;
+    const maxY = layout.bounds.minY + layout.bounds.height;
+
+    for (const node of layout.nodes) {
+      expect(node.x).toBeGreaterThanOrEqual(layout.bounds.minX);
+      expect(node.x).toBeLessThanOrEqual(maxX);
+      expect(node.y).toBeGreaterThanOrEqual(layout.bounds.minY);
+      expect(node.y).toBeLessThanOrEqual(maxY);
+    }
+    for (const zone of layout.zones) {
+      for (const [zx, zy] of zone.points) {
+        expect(zx).toBeGreaterThanOrEqual(layout.bounds.minX);
+        expect(zx).toBeLessThanOrEqual(maxX);
+        expect(zy).toBeGreaterThanOrEqual(layout.bounds.minY);
+        expect(zy).toBeLessThanOrEqual(maxY);
+      }
+    }
+  });
 });
