@@ -45,14 +45,14 @@ ${delegatedReqs.map(d => {
   return `# [Agent Task Plan] Server-Wide RFC 8288 Signposting & Pattern Conformance Implementation
 
 > **Mission for Autonomous LLM Agent:**
-> Implement server-side RFC 8288 Web Linking response headers and hostwide discovery mechanisms across this repository's published dataset endpoints to satisfy **Radical Transparency Pattern ${patternDef.id} (${patternDef.name})** under the EOSC Interoperability Framework.
+> Implement server-side RFC 8288 Web Linking response headers and hostwide discovery mechanisms across this repository's published dataset endpoints to satisfy **Radical Transparency Pattern ${patternDef.rtCode} (${patternDef.name})** under the EOSC Interoperability Framework.
 > Follow this execution plan step-by-step. All tasks are result-oriented and framework-agnostic.
 
 ---
 
 ## 1. Context & Baseline Health Assessment
 - **Target Endpoint / Seed URI:** \`${targetUrl}\`
-- **Active Conformance Pattern:** **${patternDef.id}** — *${patternDef.name}*
+- **Active Conformance Pattern:** **${patternDef.rtCode}** (\`${patternDef.id}\`) — *${patternDef.name}*
 - **Pattern Description:** ${patternDef.summary}
 - **Current Vital Signs Score:** \`${report.score}% / 100\` (${report.vitalStatus})
 - **Identified Conformance Gaps:**
@@ -197,7 +197,7 @@ ${sitemapSnippet}
 ## 6. Standards & Specification References
 - **RFC 8288 (Web Linking):** [https://www.rfc-editor.org/rfc/rfc8288](https://www.rfc-editor.org/rfc/rfc8288)
 - **RFC 9264 (Linkset):** [https://www.rfc-editor.org/rfc/rfc9264](https://www.rfc-editor.org/rfc/rfc9264)
-- **EOSC Interoperability Framework Radical Transparency Specification:** [${patternDef.docUrl}](${patternDef.docUrl})
+- **Radical Transparency Pattern Specification (${patternDef.rtCode}):** [${patternDef.docUrl}](${patternDef.docUrl})
 - **FAIR Signposting Guidelines:** [https://signposting.org/FAIR/](https://signposting.org/FAIR/)
 `;
 }

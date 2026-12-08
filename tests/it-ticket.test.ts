@@ -21,6 +21,8 @@ describe('Systemic IT Ticket with ASCII Topology & Literature Links', () => {
     expect(ticket).toContain('RFC 8288');
     expect(ticket).toContain('RFC 9264');
     expect(ticket).toContain('ghcr.io/vliz-be-opsci/rt-test');
+    expect(ticket).toContain('https://radical-transparency.net/#/patterns/rt-p01');
+    expect(ticket).toContain('RT-P01');
   });
 
   it('should include Prioritized Remediation Requirements when delegated in triage', () => {

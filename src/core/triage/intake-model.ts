@@ -128,7 +128,7 @@ export function buildIntakeQuestions(
       source: hasProfile ? 'AUTO_LINK_HEADER' : 'AUTO_HEURISTIC',
       confidence: hasProfile ? 'high' : 'medium',
       skipped: hasProfile,
-      evidence: hasProfile ? 'Extracted from HTTP Link profile header' : 'Preset default profile',
+      evidence: hasProfile ? 'Extracted from HTTP Link profile header' : 'Suggested default profile',
       quickOptions: [
         { label: 'RO-Crate 1.1', value: 'https://w3id.org/ro/crate/1.1' },
         { label: 'DCAT-AP 2.1', value: 'http://data.europa.eu/r5r/' },

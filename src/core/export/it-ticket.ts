@@ -25,7 +25,7 @@ export function generateSystemicItTicket(
 
   // Literature & Specification References
   const patternList = RT_PATTERNS.map(
-    p => `- **${p.id} (${p.name})**: [EOSC IF Specification & Test Cases](${p.docUrl}) (GRMP Type: \`${p.grmpTestType}\`)`
+    p => `- **${p.rtCode} / ${p.id} (${p.name})**: [Radical Transparency Specification & Examples](${p.docUrl}) (GRMP Type: \`${p.grmpTestType}\`)`
   ).join('\n');
 
   const delegatedSection = delegatedReqs.length > 0 ? `
