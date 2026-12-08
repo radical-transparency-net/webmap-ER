@@ -23,7 +23,7 @@ const SPOTLIGHT_STEPS: SpotlightStep[] = [
     targetSelector: '.seed-card, #seed-uri-input',
     title: '1. Seed Resource Diagnostic Input',
     lead: 'Automated Header & Linkset Crawling (wrx)',
-    body: 'Start by entering any digital asset or catalog landing page URL (or pick a marine preset from the header). webmap-ER automatically inspects HTTP Link headers, parses embedded JSON-LD graphs, and extracts RDF statements.',
+    body: 'Start by entering any digital asset or catalog landing page URL. webmap-ER automatically inspects HTTP Link headers, parses embedded JSON-LD graphs, and extracts RDF statements.',
     iconSvg: iconSearch('', 20)
   },
   {
@@ -31,11 +31,11 @@ const SPOTLIGHT_STEPS: SpotlightStep[] = [
     title: '2. The 9-Pattern Conformance Matrix',
     lead: 'Pattern Applicability & Filtering',
     body: '<strong>Crucial Architecture Principle: Not every URI needs to conform to all 9 patterns!</strong><br/><br/>' +
-      '• <strong>Landing pages & dataset files:</strong> Focus on <code>PT-01</code> (Functional Profile) and <code>PT-04</code> (Direct Metadata & PID).<br/>' +
-      '• <strong>Data distributions:</strong> Focus on <code>PT-03</code> (Format & profile content negotiation).<br/>' +
-      '• <strong>Catalogs & repositories:</strong> Focus on <code>PT-06</code> (Hostwide Sitemaps) and <code>PT-07</code> (Catalog assistance).<br/>' +
-      '• <strong>APIs & query services:</strong> Focus on <code>PT-05</code> (Subsetting APIs).<br/>' +
-      '• <strong>Versioned datasets:</strong> Focus on <code>PT-09</code> (Release linking & version lifecycle).<br/><br/>' +
+      '• <strong>Landing pages &amp; dataset files:</strong> Focus on <code>RT-P01</code> (Profile Conformity) and <code>RT-P04</code> (Direct Metadata &amp; PID).<br/>' +
+      '• <strong>Data distributions:</strong> Focus on <code>RT-P03</code> (Format &amp; profile content negotiation).<br/>' +
+      '• <strong>Catalogs &amp; repositories:</strong> Focus on <code>RT-P06</code> (Hostwide Sitemaps) and <code>RT-P07</code> (Catalog assistance).<br/>' +
+      '• <strong>APIs &amp; query services:</strong> Focus on <code>RT-P05</code> (Subsetting APIs).<br/>' +
+      '• <strong>Versioned datasets:</strong> Focus on <code>RT-P09</code> (Release linking &amp; version lifecycle).<br/><br/>' +
       'Click any pattern badge in the matrix to filter questions and graph projections to that specific pattern.',
     iconSvg: iconListChecks('', 20)
   },
@@ -48,9 +48,9 @@ const SPOTLIGHT_STEPS: SpotlightStep[] = [
   },
   {
     targetSelector: '#graph-container, .graph-panel',
-    title: '4. Interactive Topology & Missing Links',
-    lead: 'Visualizing Discovered vs. Missing Relations',
-    body: 'The coordinate graph renders existing signposting edges. Click <strong>"Show Missing"</strong> in the graph toolbar to project unresolved pattern requirements as dashed <em>ghost nodes</em>—clicking any ghost node immediately navigates to its prescription question!',
+    title: '4. Interactive 60° Hex-Lace Topology',
+    lead: 'Semantic Honeycomb Zones & Ghost Gaps',
+    body: 'The 60° Hex-Lace Topology organizes discovered links into semantic honeycomb family zones with beveled hex stations and concentric provenance rings. Toggle <strong>"Show Missing"</strong> in the graph toolbar to project unresolved pattern requirements as dashed <em>ghost stations</em>—clicking any ghost station immediately navigates to its prescription question!',
     iconSvg: iconNetwork('', 20)
   },
   {
@@ -63,8 +63,7 @@ const SPOTLIGHT_STEPS: SpotlightStep[] = [
 ];
 
 export function createSpotlightTour(
-  onClose: () => void,
-  onLaunchPreset?: () => void
+  onClose: () => void
 ): HTMLElement {
   const overlay = document.createElement('div');
   overlay.className = 'spotlight-tour-overlay';
@@ -120,12 +119,7 @@ export function createSpotlightTour(
             `).join('')}
           </div>
 
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 0.75rem;">
-            <button id="btn-spotlight-preset" class="btn btn-secondary" style="font-size: 0.75rem; padding: 0.35rem 0.65rem;">
-              ${iconSparkles('', 14)}
-              <span>Launch Preset</span>
-            </button>
-
+          <div style="display: flex; justify-content: flex-end; align-items: center; margin-top: 0.75rem;">
             <div style="display: flex; gap: 0.4rem;">
               <button id="btn-spotlight-prev" class="btn btn-secondary" style="font-size: 0.75rem; padding: 0.35rem 0.65rem;" ${currentStepIdx === 0 ? 'disabled' : ''}>
                 ${iconChevronLeft('', 14)}
@@ -147,12 +141,6 @@ export function createSpotlightTour(
     // Event listeners
     overlay.querySelector('#btn-spotlight-close')?.addEventListener('click', () => {
       cleanup();
-      onClose();
-    });
-
-    overlay.querySelector('#btn-spotlight-preset')?.addEventListener('click', () => {
-      cleanup();
-      onLaunchPreset?.();
       onClose();
     });
 

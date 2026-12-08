@@ -27,9 +27,9 @@ describe('Navbar Responsiveness & Layout Safety', () => {
       expect(seg.querySelector('.segment-label')).not.toBeNull();
     });
 
-    // Check preset selector has max-width styling class
-    const presetSelect = header.querySelector('#preset-select');
-    expect(presetSelect).not.toBeNull();
-    expect(presetSelect?.classList.contains('preset-dropdown')).toBe(true);
+    // Preset selector removed; Pattern Docs button present
+    expect(header.querySelector('#preset-select')).toBeNull();
+    const docsBtn = header.querySelector('#btn-pattern-docs');
+    expect(docsBtn).not.toBeNull();
   });
 });

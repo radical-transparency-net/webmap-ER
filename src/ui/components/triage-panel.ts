@@ -8,7 +8,7 @@ import { classifyResourcePattern } from '../../core/wrx/pattern-classifier';
 import { buildIntakeQuestions } from '../../core/triage/intake-model';
 import { generateSitemapXml } from '../../core/export/sitemap';
 import { RT_PATTERNS, getPatternById } from '../../core/rt/patterns';
-import { SAMPLE_PRESETS } from '../../core/rt/presets';
+import { renderInlinePatternGuide, createPatternDocsModal } from './pattern-docs';
 import { showToast } from './toast';
 import {
   iconInfo,
@@ -18,7 +18,8 @@ import {
   iconRotateCcw,
   iconSparkles,
   iconCopy,
-  iconSearch
+  iconSearch,
+  iconBookOpen
 } from '../icons';
 
 function escapeHtml(str: string): string {
@@ -29,9 +30,24 @@ function escapeHtml(str: string): string {
     .replace(/"/g, '&quot;');
 }
 
-export function createTriagePanel(store: AppStore): HTMLElement {
+export function createTriagePanel(
+  store: AppStore,
+  onOpenPatternDocs?: (patternId?: string) => void
+): HTMLElement {
   const panel = document.createElement('div');
   panel.className = 'triage-panel';
+
+  const openDocs = (patternId?: string) => {
+    if (onOpenPatternDocs) {
+      onOpenPatternDocs(patternId);
+      return;
+    }
+    const existing = document.body.querySelector('#active-modal');
+    existing?.remove();
+    const modal = createPatternDocsModal(() => modal.remove(), patternId);
+    modal.id = 'active-modal';
+    document.body.appendChild(modal);
+  };
 
   async function runDiagnosisForUri(input: string, preferredPattern?: string) {
     if (!input) return;
@@ -55,20 +71,41 @@ export function createTriagePanel(store: AppStore): HTMLElement {
         }
       }
 
-      // Merge seed links
+      // Merge seed links with anchor/type/profile metadata
       if (extraction.seedExtraction.links.length > 0) {
         extraction.seedExtraction.links.forEach(l => {
-          store.answerQuestionWithProvenance('seed-link', l.rel, l.target, 'AUTO_LINK_HEADER');
+          store.answerQuestionWithProvenance(
+            'seed-link',
+            l.rel,
+            l.target,
+            'AUTO_LINK_HEADER',
+            undefined,
+            {
+              anchor: l.anchor,
+              type: l.type,
+              profile: l.profile,
+              linkSource: l.source
+            }
+          );
         });
       }
 
-      // Check for preset known relations
-      const preset = SAMPLE_PRESETS.find(p => p.uris.resource === input);
-      if (preset) {
-        Object.entries(preset.uris).forEach(([role, uri]) => {
-          if (role !== 'resource') {
-            store.answerQuestionWithProvenance('preset-seed', role, uri, 'AUTO_LINK_HEADER', `Pre-configured in sample preset ${preset.name}`);
-          }
+      // Merge sitemap-xml signposting links if discovered
+      if (extraction.sitemap?.signpostingLinks && extraction.sitemap.signpostingLinks.length > 0) {
+        extraction.sitemap.signpostingLinks.forEach(l => {
+          store.answerQuestionWithProvenance(
+            'sitemap-link',
+            l.rel,
+            l.target,
+            'AUTO_SITEMAP',
+            `Discovered in ${extraction.sitemapUrl || 'sitemap.xml'}`,
+            {
+              anchor: l.anchor,
+              type: l.type,
+              profile: l.profile,
+              linkSource: l.source
+            }
+          );
         });
       }
 
@@ -91,6 +128,9 @@ export function createTriagePanel(store: AppStore): HTMLElement {
       const inference = detectSmartMetadata(extraction.seedExtraction);
       store.setSmartInference(inference);
 
+      const deducedId = preferredPattern || classification.recommendedPattern;
+      const deducedRtCode = getPatternById(deducedId)?.rtCode || deducedId;
+
       if (extraction.seedExtraction.corsBlocked) {
         showToast(
           'CORS Inspection Notice',
@@ -101,7 +141,7 @@ export function createTriagePanel(store: AppStore): HTMLElement {
       } else {
         showToast(
           'Diagnosis Complete',
-          `Deduced ${preferredPattern || classification.recommendedPattern} (${classification.confidence} confidence). ${autoSkippedCount} questions auto-resolved.`,
+          `Deduced ${deducedRtCode} (${classification.confidence} confidence). ${autoSkippedCount} questions auto-resolved.`,
           'success'
         );
       }
@@ -114,7 +154,11 @@ export function createTriagePanel(store: AppStore): HTMLElement {
     const state = store.getState();
     const hasSeedUri = !!state.seedUri && state.seedUri.trim().length > 0;
     const activePatternDef = getPatternById(state.activePatternId) || RT_PATTERNS[0];
+    const activeRtCode = activePatternDef?.rtCode || state.activePatternId;
     const intakeSummary = state.intakeSummary;
+    const recommendedPatternCode = intakeSummary
+      ? (getPatternById(intakeSummary.recommendedPatternId)?.rtCode || intakeSummary.recommendedPatternId)
+      : activeRtCode;
 
     // Build pattern-specific relations for Provenance Review Matrix
     const patternRelations: Array<{ rel: string; isRequired: boolean; isPresent: boolean; targetUri: string; source: string; evidence?: string }> = [];
@@ -159,7 +203,7 @@ export function createTriagePanel(store: AppStore): HTMLElement {
         <div class="provenance-audit-header">
           <div class="provenance-audit-title">
             <span class="smart-badge-icon">${iconSparkles('', 14)}</span>
-            <span>${intakeSummary ? `Deduced Pattern: <strong>${escapeHtml(intakeSummary.recommendedPatternId)}</strong> (${intakeSummary.confidence.toUpperCase()} CONFIDENCE)` : `Pattern &amp; Provenance Conformance: <strong>${escapeHtml(state.activePatternId)}</strong>`}</span>
+            <span>${intakeSummary ? `Deduced Pattern: <strong>${escapeHtml(recommendedPatternCode)}</strong> (${intakeSummary.confidence.toUpperCase()} CONFIDENCE)` : `Pattern &amp; Provenance Conformance: <strong>${escapeHtml(activeRtCode)}</strong>`}</span>
           </div>
           <button id="btn-toggle-review" class="btn btn-secondary" style="padding: 0.25rem 0.65rem; font-size: 0.75rem;">
             ${state.ui.showIntakeReview ? 'Hide Review' : 'View Provenance & Review'}
@@ -183,7 +227,7 @@ export function createTriagePanel(store: AppStore): HTMLElement {
       <div class="provenance-review-matrix">
         <div class="card-header-meta">
           <span class="card-step-badge">INTAKE & PROVENANCE AUDIT</span>
-          <span class="hud-condition-badge status-healthy">${state.activePatternId} CONFORMANCE</span>
+          <span class="hud-condition-badge status-healthy">${escapeHtml(activeRtCode)} CONFORMANCE</span>
         </div>
         <h3 class="card-title">Pattern Conformance & Provenance Review</h3>
         <p class="card-prompt">
@@ -238,8 +282,8 @@ export function createTriagePanel(store: AppStore): HTMLElement {
           <span class="hud-label">SWITCH ACTIVE PATTERN</span>
           <div style="display: flex; gap: 0.35rem; flex-wrap: wrap; margin-top: 0.35rem;">
             ${RT_PATTERNS.map(p => `
-              <button class="btn btn-secondary btn-pattern-switch ${state.activePatternId === p.id ? 'active' : ''}" data-pattern="${p.id}" style="font-size: 0.75rem; padding: 0.25rem 0.5rem;">
-                ${p.id}
+              <button class="btn btn-secondary btn-pattern-switch ${state.activePatternId === p.id ? 'active' : ''}" data-pattern="${p.id}" style="font-size: 0.75rem; padding: 0.25rem 0.5rem;" title="${escapeHtml(p.name)}">
+                ${p.rtCode}
               </button>
             `).join('')}
           </div>
@@ -270,7 +314,7 @@ export function createTriagePanel(store: AppStore): HTMLElement {
               type="text" 
               id="seed-uri-input" 
               class="form-control-bare" 
-              placeholder="https://example.org/dataset (enter URI or pick preset below)" 
+              placeholder="https://example.org/dataset" 
               value="${escapeHtml(state.seedUri)}" 
               aria-label="Seed Resource URI"
               autofocus
@@ -287,7 +331,7 @@ export function createTriagePanel(store: AppStore): HTMLElement {
         <!-- Pattern & Provenance Review Matrix Card (if open) -->
         ${reviewMatrixHtml}
 
-        <!-- Intake Hero Card with Quickstart Presets -->
+        <!-- Intake Hero Card with Searchable Pattern Guide -->
         <div class="intake-hero-card">
           <div class="intake-hero-header">
             <div class="intake-hero-icon">${iconSparkles('', 26)}</div>
@@ -299,21 +343,7 @@ export function createTriagePanel(store: AppStore): HTMLElement {
             </div>
           </div>
 
-          <div class="intake-hero-presets">
-            <span class="hud-label">OR QUICKSTART WITH A PRE-CONFIGURED RESEARCH DATASET</span>
-            <div class="preset-cards-grid">
-              ${SAMPLE_PRESETS.map(preset => `
-                <button class="btn-preset-card" data-preset-id="${preset.id}">
-                  <div class="preset-card-top">
-                    <strong class="preset-card-name">${escapeHtml(preset.name)}</strong>
-                    <span class="preset-target-tag">${preset.targetPattern}</span>
-                  </div>
-                  <p class="preset-card-desc">${escapeHtml(preset.description)}</p>
-                  <div class="preset-card-action">Load Dataset &amp; Diagnose →</div>
-                </button>
-              `).join('')}
-            </div>
-          </div>
+          <div id="inline-pattern-guide-host"></div>
         </div>
       `;
     } else {
@@ -377,13 +407,18 @@ export function createTriagePanel(store: AppStore): HTMLElement {
           <!-- Active Pattern Conformity Row -->
           <div class="hud-pattern-row">
             <div class="hud-pattern-lead">
-              <span class="hud-pattern-id">${activePatternDef.id}</span>
+              <span class="hud-pattern-id">${activePatternDef.rtCode}</span>
               <div class="hud-pattern-meta">
-                <span class="hud-pattern-name">${activePatternDef.name}</span>
+                <span class="hud-pattern-name">${escapeHtml(activePatternDef.name)}</span>
                 <span class="hud-pattern-status badge-${activePatternEval.status.toLowerCase()}">${activePatternEval.status} (${activePatternEval.score}%)</span>
               </div>
             </div>
+            <button id="btn-hud-pattern-docs" class="btn btn-secondary" style="font-size: 0.75rem; padding: 0.3rem 0.6rem;" title="Open ${activePatternDef.rtCode} Pattern Docs">
+              ${iconBookOpen('', 13)}
+              <span>Pattern Docs</span>
+            </button>
           </div>
+          <p class="hud-pattern-summary" style="font-size: 0.78rem; color: var(--text-secondary); margin: 0.35rem 0 0.75rem 0; line-height: 1.4;">${escapeHtml(activePatternDef.summary)}</p>
 
           <!-- Relation Breakdown Section: Concrete relations and gaps -->
           <div class="hud-breakdown-section">
@@ -404,38 +439,38 @@ export function createTriagePanel(store: AppStore): HTMLElement {
 
             <!-- Active Pattern Specific Gaps -->
             <div class="hud-rel-group">
-              <span class="hud-sub-label">ACTIVE PATTERN (${activePatternDef.id}) CONFORMANCE GAPS</span>
+              <span class="hud-sub-label">ACTIVE PATTERN (${activePatternDef.rtCode}) CONFORMANCE GAPS</span>
               <div class="hud-chips-wrap">
                 ${activePatternEval.missingRequired.map(rel => `
-                  <span class="hud-rel-chip missing-req clickable" data-rel="${escapeHtml(rel)}" title="Missing REQUIRED relation for ${activePatternDef.id} (click to prescribe)">
+                  <span class="hud-rel-chip missing-req clickable" data-rel="${escapeHtml(rel)}" title="Missing REQUIRED relation for ${activePatternDef.rtCode} (click to prescribe)">
                     <span class="chip-icon">!</span>
                     <code>${escapeHtml(rel)}</code>
                     <span class="chip-tag tag-req">REQUIRED</span>
                   </span>
                 `).join('')}
                 ${activePatternEval.missingRecommended.map(rel => `
-                  <span class="hud-rel-chip missing-rec clickable" data-rel="${escapeHtml(rel)}" title="Missing RECOMMENDED relation for ${activePatternDef.id} (click to prescribe)">
+                  <span class="hud-rel-chip missing-rec clickable" data-rel="${escapeHtml(rel)}" title="Missing RECOMMENDED relation for ${activePatternDef.rtCode} (click to prescribe)">
                     <span class="chip-icon">?</span>
                     <code>${escapeHtml(rel)}</code>
                     <span class="chip-tag tag-rec">RECOMMENDED</span>
                   </span>
                 `).join('')}
                 ${activePatternEval.satisfiedRequired.map(rel => `
-                  <span class="hud-rel-chip satisfied clickable" data-rel="${escapeHtml(rel)}" title="Satisfied REQUIRED relation for ${activePatternDef.id} (click to inspect)">
+                  <span class="hud-rel-chip satisfied clickable" data-rel="${escapeHtml(rel)}" title="Satisfied REQUIRED relation for ${activePatternDef.rtCode} (click to inspect)">
                     <span class="chip-icon">✓</span>
                     <code>${escapeHtml(rel)}</code>
                     <span class="chip-tag" style="background: rgba(5,150,105,0.15); color: var(--clinical-emerald);">REQ</span>
                   </span>
                 `).join('')}
                 ${activePatternEval.satisfiedRecommended.map(rel => `
-                  <span class="hud-rel-chip satisfied clickable" data-rel="${escapeHtml(rel)}" title="Satisfied RECOMMENDED relation for ${activePatternDef.id} (click to inspect)">
+                  <span class="hud-rel-chip satisfied clickable" data-rel="${escapeHtml(rel)}" title="Satisfied RECOMMENDED relation for ${activePatternDef.rtCode} (click to inspect)">
                     <span class="chip-icon">✓</span>
                     <code>${escapeHtml(rel)}</code>
                     <span class="chip-tag" style="background: rgba(5,150,105,0.15); color: var(--clinical-emerald);">REC</span>
                   </span>
                 `).join('')}
                 ${activePatternEval.missingRequired.length === 0 && activePatternEval.missingRecommended.length === 0 ? `
-                  <span class="hud-all-satisfied-hint">✓ All relations for ${activePatternDef.id} satisfied</span>
+                  <span class="hud-all-satisfied-hint">✓ All relations for ${activePatternDef.rtCode} satisfied</span>
                 ` : ''}
               </div>
             </div>
@@ -445,13 +480,16 @@ export function createTriagePanel(store: AppStore): HTMLElement {
               <div class="hud-rel-group hud-cross-pattern-gaps">
                 <span class="hud-sub-label">CROSS-PATTERN GAPS</span>
                 <div class="hud-chips-wrap">
-                  ${report.gaps.filter(g => g.patternId !== activePatternDef.id).map(gap => `
+                  ${report.gaps.filter(g => g.patternId !== activePatternDef.id).map(gap => {
+                    const gapPatternCode = getPatternById(gap.patternId)?.rtCode || gap.patternId;
+                    return `
                     <span class="hud-rel-chip ${gap.severity === 'CRITICAL' ? 'missing-req' : 'missing-rec'} clickable" data-rel="${escapeHtml(gap.rel)}" title="${escapeHtml(gap.message)} (click to jump)">
                       <span class="chip-icon">${gap.severity === 'CRITICAL' ? '!' : '?'}</span>
                       <code>${escapeHtml(gap.rel)}</code>
-                      <span class="chip-pattern-tag">[${gap.patternId}]</span>
+                      <span class="chip-pattern-tag">[${escapeHtml(gapPatternCode)}]</span>
                     </span>
-                  `).join('')}
+                  `;
+                  }).join('')}
                 </div>
               </div>
             ` : ''}
@@ -459,7 +497,7 @@ export function createTriagePanel(store: AppStore): HTMLElement {
 
           <!-- Pattern Standards (Clickable Links) -->
           <div class="hud-standards-bar">
-            <span class="hud-sub-label">SPECIFICATIONS &amp; STANDARDS FOR ${activePatternDef.id}:</span>
+            <span class="hud-sub-label">SPECIFICATIONS &amp; STANDARDS FOR ${activePatternDef.rtCode}:</span>
             <div class="hud-standards-list">
               ${standardsToDisplay.map(std => `
                 <a href="${std.url}" target="_blank" rel="noopener noreferrer" class="hud-standard-link" title="Open ${escapeHtml(std.label)} in new tab">
@@ -467,6 +505,9 @@ export function createTriagePanel(store: AppStore): HTMLElement {
                   <span class="ext-icon">↗</span>
                 </a>
               `).join('')}
+              <a href="${activePatternDef.docUrl}" target="_blank" rel="noopener noreferrer" class="hud-standard-link" title="Open ${activePatternDef.rtCode} documentation on radical-transparency.net">
+                <span>${activePatternDef.rtCode} on radical-transparency.net ↗</span>
+              </a>
             </div>
           </div>
         </section>
@@ -475,10 +516,11 @@ export function createTriagePanel(store: AppStore): HTMLElement {
         <div class="pattern-matrix-strip" role="group" aria-label="Radical Transparency 9-Pattern Matrix">
           ${report.patterns.map(p => {
             const isActive = state.activePatternId === p.patternId;
+            const patternDef = getPatternById(p.patternId);
             const badgeClass = p.status === 'SATISFIED' ? 'badge-satisfied' : p.status === 'PARTIAL' ? 'badge-partial' : 'badge-unmet';
             return `
-              <button class="pattern-badge ${isActive ? 'active' : ''} ${badgeClass}" data-pattern="${p.patternId}" title="${p.patternName} (${p.status})">
-                <span class="pattern-badge-id">${p.patternId}</span>
+              <button class="pattern-badge ${isActive ? 'active' : ''} ${badgeClass}" data-pattern="${p.patternId}" title="${escapeHtml(patternDef?.rtCode || p.patternId)}: ${escapeHtml(p.patternName)} (${p.status})">
+                <span class="pattern-badge-id">${patternDef?.rtCode || p.patternId}</span>
                 <span class="pattern-status-dot"></span>
               </button>
             `;
@@ -547,12 +589,12 @@ export function createTriagePanel(store: AppStore): HTMLElement {
         ${state.activePatternId === 'PT-06' ? `
           <div class="sitemap-preview-card">
             <div class="card-header-meta">
-              <span class="card-step-badge">PATTERN PT-06</span>
+              <span class="card-step-badge">PATTERN ${escapeHtml(getPatternById('PT-06')?.rtCode || 'RT-P06')}</span>
               <span class="hud-condition-badge status-healthy">SITEMAP HARVESTING</span>
             </div>
             <h3 class="card-title">Hostwide Discovery: sitemap.xml Preview</h3>
             <p class="card-prompt">
-              Radical Transparency Pattern 06 prescribes embedding <code>&lt;xhtml:link&gt;</code> signposting relations directly into your XML sitemaps to allow crawlers to harvest thousands of datasets in a single crawl pass.
+              Radical Transparency Pattern RT-P06 prescribes embedding <code>&lt;xhtml:link&gt;</code> signposting relations directly into your XML sitemaps to allow crawlers to harvest thousands of datasets in a single crawl pass.
             </p>
             <div class="code-preview-container">
               <pre class="code-preview"><code id="sitemap-xml-content">${escapeHtml(generateSitemapXml(state.seedUri, state.links))}</code></pre>
@@ -589,7 +631,7 @@ export function createTriagePanel(store: AppStore): HTMLElement {
                   <div class="guidance-icon">${iconInfo('', 18)}</div>
                   <div class="guidance-body">
                     <div><strong>Global Vital Signs Score:</strong> ${report.score}% (${report.vitalStatus})</div>
-                    <div style="margin-top: 4px;"><strong>Active Conformance Pattern:</strong> ${escapeHtml(state.activePatternId)} (${escapeHtml(activePatternDef.name)})</div>
+                    <div style="margin-top: 4px;"><strong>Active Conformance Pattern:</strong> ${escapeHtml(activeRtCode)} (${escapeHtml(activePatternDef.name)})</div>
                     <div style="margin-top: 4px;"><strong>Connected Relations:</strong> ${state.links.length} graph nodes</div>
                   </div>
                 </div>
@@ -625,7 +667,7 @@ export function createTriagePanel(store: AppStore): HTMLElement {
                   <div class="guidance-body">
                     <div><strong>Provenance Source:</strong> <span class="provenance-badge badge-auto">${escapeHtml(linkProv?.source || inspectedLink.source)}</span></div>
                     ${linkProv?.evidence ? `<div style="margin-top: 4px; font-size: 0.8rem; color: var(--text-secondary);"><strong>Evidence:</strong> ${escapeHtml(linkProv.evidence)}</div>` : ''}
-                    <div style="margin-top: 4px; font-size: 0.8rem; color: var(--text-secondary);"><strong>Pattern Role:</strong> Conforms to ${escapeHtml(state.activePatternId)} specification</div>
+                    <div style="margin-top: 4px; font-size: 0.8rem; color: var(--text-secondary);"><strong>Pattern Role:</strong> Conforms to ${escapeHtml(activeRtCode)} specification</div>
                   </div>
                 </div>
 
@@ -813,6 +855,19 @@ export function createTriagePanel(store: AppStore): HTMLElement {
       `;
     }
 
+    // Render Inline Pattern Guide when in empty state
+    if (!hasSeedUri) {
+      const guideHost = panel.querySelector('#inline-pattern-guide-host') as HTMLElement | null;
+      if (guideHost) {
+        renderInlinePatternGuide(guideHost, { onOpenModal: (pid) => openDocs(pid) });
+      }
+    }
+
+    // Wire HUD Pattern Docs button
+    panel.querySelector('#btn-hud-pattern-docs')?.addEventListener('click', () => {
+      openDocs(activePatternDef.id);
+    });
+
     // Wire Pattern Matrix Clicks
     panel.querySelectorAll('.pattern-badge').forEach(btn => {
       btn.addEventListener('click', () => {
@@ -822,19 +877,6 @@ export function createTriagePanel(store: AppStore): HTMLElement {
           store.setActivePatternId('ALL', 'HUMAN_SWITCHED');
         } else {
           store.setActivePatternId(pid, 'HUMAN_SWITCHED');
-        }
-      });
-    });
-
-    // Wire Preset Cards in Intake Hero
-    panel.querySelectorAll('.btn-preset-card').forEach(btn => {
-      btn.addEventListener('click', () => {
-        const id = btn.getAttribute('data-preset-id');
-        const preset = SAMPLE_PRESETS.find(p => p.id === id);
-        if (preset) {
-          const inputEl = panel.querySelector('#seed-uri-input') as HTMLInputElement;
-          if (inputEl) inputEl.value = preset.uris.resource;
-          runDiagnosisForUri(preset.uris.resource, preset.targetPattern);
         }
       });
     });
@@ -849,8 +891,9 @@ export function createTriagePanel(store: AppStore): HTMLElement {
       btn.addEventListener('click', () => {
         const pid = btn.getAttribute('data-pattern');
         if (pid) {
+          const rtCode = getPatternById(pid)?.rtCode || pid;
           store.setActivePatternId(pid, 'HUMAN_SWITCHED');
-          showToast('Pattern Switched', `Requirements & triage adapted to ${pid}.`, 'info');
+          showToast('Pattern Switched', `Requirements & triage adapted to ${rtCode}.`, 'info');
         }
       });
     });
@@ -1071,7 +1114,7 @@ export function createTriagePanel(store: AppStore): HTMLElement {
       const stateNow = store.getState();
       const inspectedLink = stateNow.ui.selectedNodeId ? stateNow.links.find(l => l.target === stateNow.ui.selectedNodeId) : null;
       if (val && inspectedLink) {
-        store.answerQuestionWithProvenance('inspector-edit', inspectedLink.rel, val, 'HUMAN', 'Updated via Node Inspector');
+        store.updateLinkTarget(inspectedLink.target, inspectedLink.rel, val);
         store.setSelectedNode(val);
         showToast('Node Updated', `Assigned ${inspectedLink.rel} -> ${val}`, 'success');
       }

@@ -46,8 +46,8 @@ const TOUR_STEPS: TourStep[] = [
   {
     stepNumber: 4,
     title: 'The 9-Pattern RT Conformance Matrix',
-    lead: 'Full Coverage Across PT-01 to PT-09',
-    body: 'The Telemetry HUD and Pattern Matrix Strip audit adherence across all 9 EOSC Radical Transparency patterns: profile conformity, composition, content negotiation, direct metadata, subsetting APIs, hostwide sitemaps, catalog assistance, external linksets, and versioned release lifecycles.',
+    lead: 'Full Coverage Across RT-P01 to RT-P09',
+    body: 'The Telemetry HUD and Pattern Matrix Strip audit adherence across all 9 Radical Transparency patterns: profile conformity, composition, content negotiation, direct metadata, subsetting APIs, hostwide sitemaps, catalog assistance, external linksets, and versioned release lifecycles.',
     iconSvg: iconListChecks('', 24),
     iconColor: 'var(--clinical-cobalt)'
   },
@@ -62,8 +62,7 @@ const TOUR_STEPS: TourStep[] = [
 ];
 
 export function createTutorialModal(
-  onClose: () => void,
-  onLaunchPreset?: () => void
+  onClose: () => void
 ): HTMLElement {
   const modal = document.createElement('div');
   modal.className = 'modal-backdrop';
@@ -116,12 +115,7 @@ export function createTutorialModal(
             `).join('')}
           </div>
 
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 1rem;">
-            <button id="btn-launch-preset" class="btn btn-secondary">
-              ${iconSparkles('', 14)}
-              <span>Launch Sample Preset</span>
-            </button>
-
+          <div style="display: flex; justify-content: flex-end; align-items: center; margin-top: 1rem;">
             <div style="display: flex; gap: 0.5rem;">
               <button id="btn-tour-prev" class="btn btn-secondary" ${currentStep === 0 ? 'disabled' : ''}>
                 ${iconChevronLeft('', 14)}
@@ -139,10 +133,6 @@ export function createTutorialModal(
 
     // Wire events
     modal.querySelector('#tutorial-close-btn')?.addEventListener('click', onClose);
-    modal.querySelector('#btn-launch-preset')?.addEventListener('click', () => {
-      onLaunchPreset?.();
-      onClose();
-    });
 
     modal.querySelector('#btn-tour-prev')?.addEventListener('click', () => {
       if (currentStep > 0) {

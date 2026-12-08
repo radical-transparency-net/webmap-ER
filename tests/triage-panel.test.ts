@@ -37,13 +37,13 @@ describe('Triage Panel Telemetry HUD & Questionnaire', () => {
     // No questionnaire card because there is no URI yet
     expect(panel.querySelector('.question-card')).toBeNull();
 
-    // Intake Hero card should be rendered directly below with sample presets
+    // Intake Hero card should be rendered directly below with searchable Pattern Guide and NO sample presets
     const heroCard = panel.querySelector('.intake-hero-card');
     expect(heroCard).not.toBeNull();
     expect(heroCard?.textContent).toContain('Target Seed Resource Required');
-
-    const presetButtons = heroCard?.querySelectorAll('.btn-preset-card');
-    expect(presetButtons?.length).toBeGreaterThanOrEqual(3);
+    expect(heroCard?.querySelectorAll('.btn-preset-card').length).toBe(0);
+    expect(heroCard?.querySelector('#pattern-guide-search')).not.toBeNull();
+    expect(heroCard?.querySelectorAll('.pattern-guide-card').length).toBe(10);
   });
 
   it('should render clickable standards specifications for the active pattern when seed URI is provided', () => {

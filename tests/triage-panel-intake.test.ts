@@ -19,7 +19,7 @@ describe('triage-panel intake and provenance UI', () => {
     const panel = createTriagePanel(store);
     expect(panel.querySelector('.provenance-audit-strip')).not.toBeNull();
     expect(panel.querySelector('#btn-toggle-review')).not.toBeNull();
-    expect(panel.textContent).toContain('PT-06');
+    expect(panel.textContent).toContain('RT-P06');
   });
 
   it('renders review matrix when showIntakeReview is true', () => {

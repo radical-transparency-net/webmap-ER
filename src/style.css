@@ -218,15 +218,6 @@ body {
   flex-shrink: 0;
 }
 
-.preset-dropdown {
-  max-width: 175px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  overflow: hidden;
-  font-size: 0.75rem;
-  padding: 0.35rem 0.5rem;
-}
-
 .btn-text-short {
   display: none;
 }
@@ -275,9 +266,6 @@ body {
   .badge-tag {
     display: none;
   }
-  .preset-dropdown {
-    max-width: 145px;
-  }
 }
 
 @media (max-width: 1150px) {
@@ -293,9 +281,6 @@ body {
   .header-actions {
     gap: 0.35rem;
   }
-  .preset-dropdown {
-    max-width: 135px;
-  }
 }
 
 @media (max-width: 980px) {
@@ -304,9 +289,6 @@ body {
   }
   #btn-export, #btn-share {
     padding: 0.4rem 0.55rem;
-  }
-  .preset-dropdown {
-    max-width: 115px;
   }
   .app-header {
     padding: 0 0.5rem;
@@ -880,79 +862,6 @@ body {
   font-size: 0.875rem;
   color: var(--text-secondary);
   line-height: 1.5;
-}
-
-.intake-hero-presets {
-  display: flex;
-  flex-direction: column;
-  gap: 0.625rem;
-  padding-top: 1rem;
-  border-top: 1px solid var(--border-subtle);
-}
-
-.preset-cards-grid {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 0.625rem;
-}
-
-.btn-preset-card {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  padding: 0.75rem 1rem;
-  background: var(--surface-subtle);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  text-align: left;
-  cursor: pointer;
-  transition: all var(--transition-fast);
-  font-family: inherit;
-}
-
-.btn-preset-card:hover {
-  background: var(--surface-hover);
-  border-color: var(--clinical-cobalt);
-  transform: translateY(-1px);
-  box-shadow: var(--shadow-sm);
-}
-
-.preset-card-top {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 0.5rem;
-}
-
-.preset-card-name {
-  font-size: 0.875rem;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.preset-target-tag {
-  font-family: var(--font-mono);
-  font-size: 0.6875rem;
-  font-weight: 700;
-  padding: 0.1rem 0.35rem;
-  background: var(--surface-panel);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-xs);
-  color: var(--text-secondary);
-}
-
-.preset-card-desc {
-  font-size: 0.8125rem;
-  color: var(--text-secondary);
-  line-height: 1.4;
-}
-
-.preset-card-action {
-  font-size: 0.75rem;
-  font-weight: 600;
-  color: var(--clinical-cobalt);
-  margin-top: 0.25rem;
-  font-family: var(--font-mono);
 }
 
 /* ==========================================================================

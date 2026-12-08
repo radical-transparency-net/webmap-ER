@@ -1,5 +1,4 @@
 import { AppStore } from '../../core/state/store';
-import { SAMPLE_PRESETS } from '../../core/rt/presets';
 import { encodeStateToFragment } from '../../core/state/fragment';
 import { toggleTheme, subscribeTheme } from '../../core/theme/theme';
 import { showToast } from './toast';
@@ -12,10 +11,16 @@ import {
   iconFileCode,
   iconHelpCircle,
   iconSun,
-  iconMoon
+  iconMoon,
+  iconBookOpen
 } from '../icons';
 
-export function createHeader(store: AppStore, onOpenTutorial: () => void, onOpenExport: () => void): HTMLElement {
+export function createHeader(
+  store: AppStore,
+  onOpenTutorial: () => void,
+  onOpenExport: () => void,
+  onOpenPatternDocs?: () => void
+): HTMLElement {
   const header = document.createElement('header');
   header.className = 'app-header';
 
@@ -33,10 +38,6 @@ export function createHeader(store: AppStore, onOpenTutorial: () => void, onOpen
       <span class="badge-tag">Radical Transparency Triage</span>
     </div>
     <div class="header-actions">
-      <select id="preset-select" class="btn btn-select preset-dropdown" aria-label="Load Sample Preset">
-        <option value="">-- Load Sample Preset --</option>
-        ${SAMPLE_PRESETS.map(p => `<option value="${p.id}">${p.name}</option>`).join('')}
-      </select>
       <div class="view-toggles" role="group" aria-label="Layout View Modes">
         <button id="btn-view-triage" class="btn-segment" title="Extended Questionnaire">
           ${iconListChecks('', 15)}
@@ -51,6 +52,11 @@ export function createHeader(store: AppStore, onOpenTutorial: () => void, onOpen
           <span class="segment-label">Graph</span>
         </button>
       </div>
+      <button id="btn-pattern-docs" class="btn btn-secondary" title="Search Radical Transparency Pattern Reference">
+        ${iconBookOpen('', 15)}
+        <span class="btn-text-full">Pattern Docs</span>
+        <span class="btn-text-short">Docs</span>
+      </button>
       <button id="btn-export" class="btn btn-primary" title="Export Remediations and Systemic IT Ticket">
         ${iconFileCode('', 15)}
         <span class="btn-text-full">Export & IT Ticket</span>
@@ -82,24 +88,6 @@ export function createHeader(store: AppStore, onOpenTutorial: () => void, onOpen
     toggleTheme();
   });
 
-  // Preset selector
-  header.querySelector('#preset-select')?.addEventListener('change', (e) => {
-    const id = (e.target as HTMLSelectElement).value;
-    const preset = SAMPLE_PRESETS.find(p => p.id === id);
-    if (preset) {
-      store.setSeedUri(preset.uris.resource);
-      const links = Object.entries(preset.uris)
-        .filter(([key]) => key !== 'resource')
-        .map(([key, uri]) => ({
-          target: uri,
-          rel: key === 'metadata' ? 'describedby' : key === 'cite_as' ? 'cite-as' : key,
-          source: 'link-header' as const
-        }));
-      store.setLinks(links);
-      showToast('Preset Loaded', `Loaded ${preset.name}`, 'info');
-    }
-  });
-
   // View toggles
   header.querySelector('#btn-view-triage')?.addEventListener('click', () => {
     store.setViewMode('extended-triage');
@@ -119,7 +107,8 @@ export function createHeader(store: AppStore, onOpenTutorial: () => void, onOpen
     header.querySelector(`#${btnId}`)?.classList.add('active');
   }
 
-  // Export and share
+  // Pattern Docs, Export and share
+  header.querySelector('#btn-pattern-docs')?.addEventListener('click', () => onOpenPatternDocs?.());
   header.querySelector('#btn-export')?.addEventListener('click', onOpenExport);
   header.querySelector('#btn-tutorial')?.addEventListener('click', onOpenTutorial);
   header.querySelector('#btn-share')?.addEventListener('click', async () => {
