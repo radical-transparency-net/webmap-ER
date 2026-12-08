@@ -259,5 +259,83 @@ describe('Hex-Lace Dynamic Topology Layout', () => {
     expect(layoutPt09.edges).toEqual(layoutAll.edges);
     expect(layoutPt01.zones).toEqual(layoutAll.zones);
     expect(layoutPt09.zones).toEqual(layoutAll.zones);
+    expect(layoutPt01.labelBoxes).toEqual(layoutAll.labelBoxes);
+    expect(layoutPt09.labelBoxes).toEqual(layoutAll.labelBoxes);
+    expect(layoutPt01.activePatterns).toEqual(layoutAll.activePatterns);
+    expect(layoutPt09.activePatterns).toEqual(layoutAll.activePatterns);
+    expect(layoutPt01.bounds).toEqual(layoutAll.bounds);
+    expect(layoutPt09.bounds).toEqual(layoutAll.bounds);
+  });
+
+  it('does not stretch secondary L0 zone hulls when a target URI is shared across two patterns', () => {
+    const shared = 'https://example.org/shared-target';
+    const links: DiscoveredLink[] = [
+      { target: shared, rel: 'profile', source: 'link-header' },
+      { target: shared, rel: 'describedby', source: 'link-header' },
+      { target: 'https://example.org/other-meta', rel: 'cite-as', source: 'link-header' }
+    ];
+    const layout = buildHexTopologyLayout('https://example.org/ds', links, { showMissingLinks: false });
+
+    const pt01Zone = layout.zones.find(z => z.patternKey === 'PT-01')!;
+    const pt04Zone = layout.zones.find(z => z.patternKey === 'PT-04')!;
+    expect(pt01Zone).toBeDefined();
+    expect(pt04Zone).toBeDefined();
+    expect(layout.edges).toHaveLength(3);
+
+    // PT-04 zone must only bound its own station, not the shared PT-01 station
+    const sharedNode = layout.nodes.find(n => n.id === shared)!;
+    const pt04xs = pt04Zone.points.map(p => p[0]);
+    const pt04ys = pt04Zone.points.map(p => p[1]);
+    const insidePt04 =
+      sharedNode.x >= Math.min(...pt04xs) &&
+      sharedNode.x <= Math.max(...pt04xs) &&
+      sharedNode.y >= Math.min(...pt04ys) &&
+      sharedNode.y <= Math.max(...pt04ys);
+    expect(insidePt04).toBe(false);
+  });
+
+  it('keeps deducedPatternId PT-06 visible with rel="item" and avoids materializing unselected ghost zones', () => {
+    const links: DiscoveredLink[] = [
+      { target: 'https://example.org/item/1', rel: 'item', source: 'linkset' }
+    ];
+    const report = evaluateHealthAndGaps('https://example.org/host', links);
+    const layout = buildHexTopologyLayout('https://example.org/host', links, {
+      showMissingLinks: true,
+      report,
+      deducedPatternId: 'PT-06'
+    });
+
+    const patternKeys = layout.activePatterns.map(p => p.patternKey);
+    expect(patternKeys).toContain('PT-06');
+    expect(patternKeys).toContain('PT-07');
+    expect(patternKeys).not.toContain('PT-01');
+    expect(patternKeys).not.toContain('PT-04');
+    expect(layout.zones.some(z => z.patternKey === 'PT-06')).toBe(true);
+    expect(layout.zones.some(z => z.patternKey === 'PT-01')).toBe(false);
+    expect(layout.zones.some(z => z.patternKey === 'PT-04')).toBe(false);
+  });
+
+  it('keeps depth-3 multi-hop chains crossing patterns inside the parent zone and sector', () => {
+    const links: DiscoveredLink[] = [
+      { target: 'https://example.org/d1', rel: 'profile', source: 'link-header' },
+      { target: 'https://example.org/d2', rel: 'describedby', anchor: 'https://example.org/d1', source: 'linkset' },
+      { target: 'https://example.org/d3', rel: 'cite-as', anchor: 'https://example.org/d2', source: 'linkset' }
+    ];
+    const layout = buildHexTopologyLayout('https://example.org/ds', links, { showMissingLinks: false });
+
+    const d1 = layout.nodes.find(n => n.id === 'https://example.org/d1')!;
+    const d2 = layout.nodes.find(n => n.id === 'https://example.org/d2')!;
+    const d3 = layout.nodes.find(n => n.id === 'https://example.org/d3')!;
+    expect(d1.patternKey).toBe('PT-01');
+    expect(d2.patternKey).toBe('PT-01');
+    expect(d3.patternKey).toBe('PT-01');
+    expect(d2.preferredDir).toBe(d1.preferredDir);
+    expect(d3.preferredDir).toBe(d1.preferredDir);
+
+    const e2 = layout.edges.find(e => e.target === 'https://example.org/d2')!;
+    const e3 = layout.edges.find(e => e.target === 'https://example.org/d3')!;
+    expect(e2.patternKey).toBe('PT-04');
+    expect(e3.patternKey).toBe('PT-04');
+    expect(layout.zones.map(z => z.patternKey)).toEqual(['PT-01']);
   });
 });

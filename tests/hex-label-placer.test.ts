@@ -6,7 +6,7 @@ import {
   LabelPlacerEdge,
   LabelPlacerZone
 } from '../src/ui/graph/hex-lace/label-placer';
-import { CompassDir, OrientedBox, obbIntersects } from '../src/ui/graph/hex-lace/lattice';
+import { CompassDir, OrientedBox, Point, obbIntersects } from '../src/ui/graph/hex-lace/lattice';
 import { HEX_GRID_TOKENS } from '../src/ui/graph/hex-lace/tokens';
 import { buildHexTopologyLayout } from '../src/ui/graph/hex-lace/topology-layout';
 import { evaluateHealthAndGaps } from '../src/core/triage/diagnostics';
@@ -418,8 +418,58 @@ function assertZeroOverlaps(seedUri: string, links: DiscoveredLink[], showMissin
     }
     for (const node of layout.nodes) {
       const r = node.style === 'hub' ? HEX_GRID_TOKENS.hub_outer_r : HEX_GRID_TOKENS.node_r;
-      const hexObs = { cx: node.x, cy: node.y, halfW: r + 4, halfH: r + 4, angleDeg: 0 };
+      const hexObs = { cx: node.x, cy: node.y, halfW: r + 6, halfH: r + 6, angleDeg: 0 };
       expect(obbIntersects(boxes[i], hexObs, 0)).toBe(false);
+    }
+  }
+}
+
+function convexPolygonsOverlap(polyA: Point[], polyB: Point[]): boolean {
+  if (polyA.length < 3 || polyB.length < 3) return false;
+  for (const poly of [polyA, polyB]) {
+    for (let i = 0; i < poly.length; i++) {
+      const [ax, ay] = poly[i];
+      const [bx, by] = poly[(i + 1) % poly.length];
+      const nx = -(by - ay);
+      const ny = bx - ax;
+      const len = Math.hypot(nx, ny);
+      if (len < 1e-9) continue;
+      const ux = nx / len;
+      const uy = ny / len;
+
+      let minA = Number.POSITIVE_INFINITY;
+      let maxA = Number.NEGATIVE_INFINITY;
+      for (const [px, py] of polyA) {
+        const proj = px * ux + py * uy;
+        if (proj < minA) minA = proj;
+        if (proj > maxA) maxA = proj;
+      }
+      let minB = Number.POSITIVE_INFINITY;
+      let maxB = Number.NEGATIVE_INFINITY;
+      for (const [px, py] of polyB) {
+        const proj = px * ux + py * uy;
+        if (proj < minB) minB = proj;
+        if (proj > maxB) maxB = proj;
+      }
+      if (maxA <= minB + 1e-6 || maxB <= minA + 1e-6) return false;
+    }
+  }
+  return true;
+}
+
+function assertZonesDisjoint(seedUri: string, links: DiscoveredLink[], showMissingLinks = true, showNonRtLinks = false) {
+  const report = evaluateHealthAndGaps(seedUri, links);
+  const layout = buildHexTopologyLayout(seedUri, links, {
+    showMissingLinks,
+    showNonRtLinks,
+    report
+  });
+  for (let i = 0; i < layout.zones.length; i++) {
+    for (let j = i + 1; j < layout.zones.length; j++) {
+      expect(
+        convexPolygonsOverlap(layout.zones[i].points, layout.zones[j].points),
+        `Zones ${layout.zones[i].patternKey} and ${layout.zones[j].patternKey} overlap`
+      ).toBe(false);
     }
   }
 }
@@ -437,7 +487,7 @@ describe('Hex-Lace Zero-Overlap Invariant Across Real Scenarios', () => {
       { target: 'https://doi.org/10.14284/123', rel: 'cite-as', source: 'link-header' }
     ]);
 
-    // 3. All-9-patterns + Non-RT (10 subgroups simultaneously)
+    // 3. All-9-patterns + Non-RT (10 subgroups simultaneously) with missing gaps enabled
     assertZeroOverlaps('https://example.org/all-patterns', [
       { target: 'https://w3id.org/ro/crate/1.1', rel: 'profile', source: 'link-header' },
       { target: 'https://example.org/part-prof', rel: 'http://schema.org/hasPart', anchor: 'https://w3id.org/ro/crate/1.1', source: 'linkset' },
@@ -449,9 +499,9 @@ describe('Hex-Lace Zero-Overlap Invariant Across Real Scenarios', () => {
       { target: 'https://example.org/linkset.json', rel: 'linkset', source: 'link-header' },
       { target: 'https://example.org/v2', rel: 'latest-version', source: 'link-header' },
       { target: 'https://example.org/app.css', rel: 'stylesheet', source: 'html-link' }
-    ], false, true);
+    ], true, true);
 
-    // 4. High-fanout 8-item RT-P07 graph
+    // 4. High-fanout 8-item RT-P07 graph with missing gaps enabled
     assertZeroOverlaps(
       'https://example.org/catalog',
       Array.from({ length: 8 }, (_, i) => ({
@@ -459,8 +509,49 @@ describe('Hex-Lace Zero-Overlap Invariant Across Real Scenarios', () => {
         rel: 'item',
         source: 'linkset' as const
       })),
-      false,
+      true,
       false
     );
+  });
+
+  it('enforces disjoint L0 pattern zone polygons across 4-pattern, 6-pattern, 9-pattern, and shared-target layouts', () => {
+    // 4-pattern layout
+    assertZonesDisjoint('https://example.org/four-pat', [
+      { target: 'https://w3id.org/ro/crate/1.1', rel: 'profile', source: 'link-header' },
+      { target: 'https://example.org/all.ttl', rel: 'alternate', source: 'link-header' },
+      { target: 'https://example.org/meta.jsonld', rel: 'describedby', source: 'link-header' },
+      { target: 'https://example.org/item/1', rel: 'item', source: 'linkset' }
+    ]);
+
+    // 6-pattern layout
+    assertZonesDisjoint('https://example.org/six-pat', [
+      { target: 'https://w3id.org/ro/crate/1.1', rel: 'profile', source: 'link-header' },
+      { target: 'https://example.org/all.ttl', rel: 'alternate', source: 'link-header' },
+      { target: 'https://example.org/meta.jsonld', rel: 'describedby', source: 'link-header' },
+      { target: 'https://example.org/openapi.json', rel: 'service-desc', source: 'link-header' },
+      { target: 'https://example.org/item/1', rel: 'item', source: 'linkset' },
+      { target: 'https://example.org/v2', rel: 'latest-version', source: 'link-header' }
+    ]);
+
+    // 9-pattern + Non-RT layout with missing gaps
+    assertZonesDisjoint('https://example.org/nine-pat', [
+      { target: 'https://w3id.org/ro/crate/1.1', rel: 'profile', source: 'link-header' },
+      { target: 'https://example.org/part-prof', rel: 'http://schema.org/hasPart', anchor: 'https://w3id.org/ro/crate/1.1', source: 'linkset' },
+      { target: 'https://example.org/all.ttl', rel: 'alternate', source: 'link-header' },
+      { target: 'https://example.org/meta.jsonld', rel: 'describedby', source: 'link-header' },
+      { target: 'https://example.org/openapi.json', rel: 'service-desc', source: 'link-header' },
+      { target: 'https://example.org/sitemap.xml', rel: 'sitemap', source: 'sitemap-xml' },
+      { target: 'https://example.org/item/1', rel: 'item', source: 'linkset' },
+      { target: 'https://example.org/linkset.json', rel: 'linkset', source: 'link-header' },
+      { target: 'https://example.org/v2', rel: 'latest-version', source: 'link-header' },
+      { target: 'https://example.org/app.css', rel: 'stylesheet', source: 'html-link' }
+    ], true, true);
+
+    // Shared target URI across two patterns
+    assertZonesDisjoint('https://example.org/shared', [
+      { target: 'https://example.org/shared-doc', rel: 'profile', source: 'link-header' },
+      { target: 'https://example.org/shared-doc', rel: 'describedby', source: 'link-header' },
+      { target: 'https://example.org/other-meta', rel: 'cite-as', source: 'link-header' }
+    ], false, false);
   });
 });

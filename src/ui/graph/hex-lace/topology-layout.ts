@@ -17,7 +17,6 @@ import {
   Point,
   CompassDir,
   HexNormalDir,
-  OrientedBox,
   obbCorners,
   hexToPx,
   stepCompass,
@@ -152,6 +151,17 @@ const SECTOR_CONFIGS: Record<number, CompassDir[]> = {
   6: ['NE', 'E', 'SE', 'SW', 'W', 'NW']
 };
 const OVERFLOW_SECTORS: CompassDir[] = ['N', 'S', 'NE', 'SE', 'SW', 'NW'];
+
+const DIR_BEARING_DEG: Record<CompassDir, number> = {
+  E: 0,
+  SE: 60,
+  S: 90,
+  SW: 120,
+  W: 180,
+  NW: -120,
+  N: -90,
+  NE: -60
+};
 
 /** Format a URI into a concise display label using its final path segment or hostname. */
 export function formatUriLabel(uri: string): string {
@@ -290,9 +300,11 @@ export function buildHexTopologyLayout(
         if (visibleLinks.some(l => l.rel.toLowerCase() === norm)) continue;
         seenMissing.add(norm);
         const owner = resolvePrimaryPatternGroup(rel);
+        const targetPatternKey: PatternGroupKey =
+          owner !== 'OTHER' && relevantPatterns.has(owner) ? owner : patKey;
         missingEntries.push({
           rel,
-          patternKey: owner === 'OTHER' ? patKey : owner
+          patternKey: targetPatternKey
         });
       }
     }
@@ -426,35 +438,95 @@ export function buildHexTopologyLayout(
   });
 
   const zoneMembers = new Map<PatternGroupKey, Point[]>();
+  const dx = Math.sqrt(3) * gridR;
+  const wedgeHalfDeg: number | undefined =
+    populatedPatterns.length <= 1
+      ? undefined
+      : populatedPatterns.length === 2
+        ? 65
+        : populatedPatterns.length === 3
+          ? 40
+          : populatedPatterns.length === 4
+            ? 28
+            : populatedPatterns.length <= 6
+              ? 19
+              : 14;
 
-  function reserveCell(startCol: number, startRow: number, dir: CompassDir, preferredRadius: number): [number, number] {
+  function reserveCell(
+    startCol: number,
+    startRow: number,
+    dir: CompassDir,
+    preferredRadius: number,
+    ownerPatternKey: PatternGroupKey,
+    enforceWedgeHalfDeg?: number
+  ): [number, number] {
     const perp = perpCompassStep(dir);
-    const lateralSteps = [0, 3, -3, 6, -6, 9, -9];
-    for (let ring = 0; ring < 8; ring++) {
-      const dist = preferredRadius + ring * 2;
+    const lateralSteps = [0, 1, -1, 2, -2, 3, -3, 4, -4];
+    const rayBearing = DIR_BEARING_DEG[dir];
+    const interZoneMinDist = 2.4 * dx;
+    const intraZoneMinDist = 1.45 * dx;
+
+    for (let ring = 0; ring < 14; ring++) {
+      const dist = preferredRadius + ring;
       for (const lat of lateralSteps) {
         let [c, r] = stepCompass(startCol, startRow, dir, dist);
         if (lat !== 0) {
           [c, r] = stepCompass(c, r, perp, lat);
         }
         const key = `${Math.round(c * 10)},${Math.round(r * 10)}`;
-        if (!occupied.has(key)) {
-          occupied.add(key);
-          return [c, r];
+        if (occupied.has(key)) continue;
+
+        const [px, py] = hexToPx(c, r, gridR);
+
+        if (enforceWedgeHalfDeg !== undefined) {
+          const ptBearing = (Math.atan2(py, px) * 180) / Math.PI;
+          const diff = ((ptBearing - rayBearing + 540) % 360) - 180;
+          if (Math.abs(diff) > enforceWedgeHalfDeg) continue;
         }
+
+        let tooClose = false;
+        for (const [k, pts] of zoneMembers.entries()) {
+          const minDist = k === ownerPatternKey ? intraZoneMinDist : interZoneMinDist;
+          for (const [zx, zy] of pts) {
+            if (Math.hypot(px - zx, py - zy) < minDist) {
+              tooClose = true;
+              break;
+            }
+          }
+          if (tooClose) break;
+        }
+        if (tooClose) continue;
+
+        occupied.add(key);
+        return [c, r];
       }
     }
-    const [fc, fr] = stepCompass(startCol, startRow, dir, preferredRadius + 16);
+
+    for (let extra = 14; extra < 40; extra++) {
+      const [fc, fr] = stepCompass(startCol, startRow, dir, preferredRadius + extra);
+      const key = `${Math.round(fc * 10)},${Math.round(fr * 10)}`;
+      if (!occupied.has(key)) {
+        occupied.add(key);
+        return [fc, fr];
+      }
+    }
+    const [fc, fr] = stepCompass(startCol, startRow, dir, preferredRadius + 40);
     occupied.add(`${Math.round(fc * 10)},${Math.round(fr * 10)}`);
     return [fc, fr];
   }
 
-  // 6. Place direct target nodes per relevant RT-Pattern subgroup (base step 4, overflow step 7)
-  populatedPatterns.forEach((pk, patIdx) => {
+  // 6 & 7. Place direct target nodes and multi-hop anchor chains in two waves:
+  // primary sectors (patIdx < 6) + their multi-hop chains first, then overflow sectors (patIdx >= 6) + theirs,
+  // so inner-sector multi-hop chains never have to jump over outer overflow zones.
+  const depthMap = new Map<string, number>([[rootId, 0]]);
+  const placedHopIds = new Set<string>();
+
+  function placeDirectPattern(pk: PatternGroupKey, patIdx: number): void {
     const items = patternBuckets.get(pk) || [];
     const dir = patternSector.get(pk) || 'E';
-    const baseDist = patIdx >= 6 ? 7 : 4;
+    const baseDist = patIdx >= 6 ? (dir === 'N' || dir === 'S' ? 5 : 9) : 4;
     const pts: Point[] = [];
+    zoneMembers.set(pk, pts);
 
     const uniqueTargets: PendingItem[] = [];
     const seenTgt = new Set<string>();
@@ -467,12 +539,10 @@ export function buildHexTopologyLayout(
 
     uniqueTargets.forEach((it, idx) => {
       if (nodeMap.has(it.targetId)) {
-        const existing = nodeMap.get(it.targetId)!;
-        pts.push([existing.x, existing.y]);
         return;
       }
       const stepDist = baseDist + Math.floor(idx / 3) * 2;
-      const [col, row] = reserveCell(0, 0, dir, stepDist);
+      const [col, row] = reserveCell(0, 0, dir, stepDist, pk, wedgeHalfDeg);
       const [x, y] = hexToPx(col, row, gridR);
       const { offset, anchor } = compassLabelOffset(dir, HEX_GRID_TOKENS.node_r);
       const prov = options.provenanceHistory?.find(
@@ -502,79 +572,72 @@ export function buildHexTopologyLayout(
       };
       nodes.push(node);
       nodeMap.set(node.id, node);
+      depthMap.set(node.id, 1);
       pts.push([x, y]);
     });
+  }
 
-    zoneMembers.set(pk, pts);
-  });
+  function placeMultiHopChains(): void {
+    let progress = true;
+    let pass = 0;
+    while (progress && pass < 3) {
+      progress = false;
+      pass++;
+      for (const it of hopItems) {
+        if (placedHopIds.has(it.id)) continue;
+        const parent = nodeMap.get(it.sourceId);
+        if (!parent) continue;
+        const parentDepth = depthMap.get(parent.id) ?? 1;
+        if (parentDepth >= 3) continue;
 
-  // 7. Place multi-hop anchor nodes outward along parent sector (cycle-safe, maxDepth=3)
-  const depthMap = new Map<string, number>([[rootId, 0]]);
-  nodes.forEach(n => {
-    if (!n.isSeed) depthMap.set(n.id, 1);
-  });
+        placedHopIds.add(it.id);
+        progress = true;
 
-  let progress = true;
-  let pass = 0;
-  const placedHopIds = new Set<string>();
-  while (progress && pass < 3) {
-    progress = false;
-    pass++;
-    for (const it of hopItems) {
-      if (placedHopIds.has(it.id)) continue;
-      const parent = nodeMap.get(it.sourceId);
-      if (!parent) continue;
-      const parentDepth = depthMap.get(parent.id) ?? 1;
-      if (parentDepth >= 3) continue;
+        if (!nodeMap.has(it.targetId)) {
+          const zoneKey = parent.patternKey === 'hub' ? it.patternKey : parent.patternKey;
+          const dir = patternSector.get(zoneKey) || patternSector.get(it.patternKey) || 'E';
+          const [col, row] = reserveCell(parent.col, parent.row, dir, 3, zoneKey, wedgeHalfDeg);
+          const [x, y] = hexToPx(col, row, gridR);
+          const { offset, anchor } = compassLabelOffset(dir, HEX_GRID_TOKENS.node_r);
+          const prov = options.provenanceHistory?.find(
+            p => p.targetUri === it.targetId || p.rel.toLowerCase() === it.rel.toLowerCase()
+          );
 
-      placedHopIds.add(it.id);
-      progress = true;
+          const hopNode: HexStationNode = {
+            id: it.targetId,
+            label: formatUriLabel(it.targetId),
+            fullUri: it.targetId,
+            col,
+            row,
+            x,
+            y,
+            stationType: inferStationType(it.rel, it.targetId, false),
+            style: it.style === 'deprecated' ? 'deprecated' : 'normal',
+            familyKey: it.familyKey,
+            patternKey: zoneKey,
+            preferredDir: dir,
+            rel: it.rel,
+            source: it.sourceKind,
+            provenance: prov?.source,
+            labelOffset: offset,
+            labelAnchor: anchor
+          };
+          nodes.push(hopNode);
+          nodeMap.set(hopNode.id, hopNode);
+          depthMap.set(hopNode.id, parentDepth + 1);
 
-      if (!nodeMap.has(it.targetId)) {
-        const targetPatternKey =
-          it.patternKey !== 'OTHER'
-            ? it.patternKey
-            : parent.patternKey === 'hub'
-              ? it.patternKey
-              : parent.patternKey;
-        const zoneKey = parent.patternKey === 'hub' ? it.patternKey : parent.patternKey;
-        const dir = patternSector.get(zoneKey) || patternSector.get(it.patternKey) || 'E';
-        const [col, row] = reserveCell(parent.col, parent.row, dir, 3);
-        const [x, y] = hexToPx(col, row, gridR);
-        const { offset, anchor } = compassLabelOffset(dir, HEX_GRID_TOKENS.node_r);
-        const prov = options.provenanceHistory?.find(
-          p => p.targetUri === it.targetId || p.rel.toLowerCase() === it.rel.toLowerCase()
-        );
-
-        const hopNode: HexStationNode = {
-          id: it.targetId,
-          label: formatUriLabel(it.targetId),
-          fullUri: it.targetId,
-          col,
-          row,
-          x,
-          y,
-          stationType: inferStationType(it.rel, it.targetId, false),
-          style: it.style === 'deprecated' ? 'deprecated' : 'normal',
-          familyKey: it.familyKey,
-          patternKey: targetPatternKey,
-          preferredDir: dir,
-          rel: it.rel,
-          source: it.sourceKind,
-          provenance: prov?.source,
-          labelOffset: offset,
-          labelAnchor: anchor
-        };
-        nodes.push(hopNode);
-        nodeMap.set(hopNode.id, hopNode);
-        depthMap.set(hopNode.id, parentDepth + 1);
-
-        const bucketPts = zoneMembers.get(zoneKey) || [];
-        bucketPts.push([x, y]);
-        zoneMembers.set(zoneKey, bucketPts);
+          const bucketPts = zoneMembers.get(zoneKey) || [];
+          bucketPts.push([x, y]);
+          zoneMembers.set(zoneKey, bucketPts);
+        }
       }
     }
   }
+
+  populatedPatterns.slice(0, 6).forEach((pk, patIdx) => placeDirectPattern(pk, patIdx));
+  placeMultiHopChains();
+  populatedPatterns.slice(6).forEach((pk, offset) => placeDirectPattern(pk, 6 + offset));
+  placeMultiHopChains();
 
   // 8. Route edges & bundle parallel corridors
   const pairGroups = new Map<string, PendingItem[]>();
@@ -644,7 +707,7 @@ export function buildHexTopologyLayout(
   const zones: HexZone[] = [];
   zoneMembers.forEach((pts, pk) => {
     if (pts.length === 0) return;
-    const { points, edgeMap } = computeHexHullZone(pts, gridR, 0.95);
+    const { points, edgeMap } = computeHexHullZone(pts, gridR, 0.85);
     const dir = patternSector.get(pk) || 'E';
     const preferredEdge: HexNormalDir = dir === 'N' ? 'NE' : dir === 'S' ? 'SE' : dir;
     const edge = edgeMap[preferredEdge] || edgeMap.NE || edgeMap.NW || [points[0], points[1]];
