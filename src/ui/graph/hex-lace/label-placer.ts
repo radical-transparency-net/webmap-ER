@@ -5,11 +5,14 @@ import {
   HexNormalDir,
   OrientedBox,
   obbIntersects,
-  measureLabelObb
+  obbIntersectsConvexPolygon,
+  measureLabelObb,
+  measurePillObb,
+  measureMultiLineObb
 } from './lattice';
 
 export interface PlacedLabelBox {
-  kind: 'node' | 'edge' | 'zone';
+  kind: 'node' | 'edge' | 'bundle' | 'zone';
   id: string;
   box: OrientedBox;
 }
@@ -17,33 +20,46 @@ export interface PlacedLabelBox {
 export interface LabelPlacerNode {
   id: string;
   label: string;
+  labelLines?: string[];
   x: number;
   y: number;
   isSeed?: boolean;
   style: 'hub' | 'normal' | 'missing' | 'deprecated';
   preferredDir: CompassDir;
+  preferredAngleDeg?: number;
   labelOffset: Point;
   labelAnchor: 'start' | 'middle' | 'end';
 }
 
-export interface LabelPlacerEdge {
+export interface LabelPlacerBundle {
   id: string;
   labelText: string;
-  spans: Array<[Point, Point]>;
-  perpSign: number;
+  trunkMid?: Point;
+  trunkDir?: Point;
+  spans?: Array<[Point, Point]>;
+  perpSign?: number;
   labelPos: Point;
-  labelAngle: number;
+  labelAngle?: number;
+  pillWidth?: number;
+  pillHeight?: number;
 }
+
+export type LabelPlacerEdge = LabelPlacerBundle;
 
 export interface LabelPlacerZone {
   id: string;
   label: string;
+  rtCode?: string;
+  headerLabel?: string;
   points: Point[];
   preferredDir: CompassDir;
+  sectorMidDeg?: number;
   edgeMap: Partial<Record<HexNormalDir, [Point, Point]>>;
   labelPos: Point;
   labelAngle: number;
   labelAnchor: 'start' | 'middle' | 'end';
+  headerWidth?: number;
+  headerHeight?: number;
 }
 
 export interface LabelPlacerOptions {
@@ -64,9 +80,25 @@ const WORST_SCORE: CollisionScore = {
   padHits: Number.POSITIVE_INFINITY
 };
 
-/** Truncate long node labels to at most 26 characters with a trailing ellipsis. */
+/** Truncate station display labels consistently with SAT measurement bounds. */
 export function displayNodeLabel(label: string): string {
   return label.length > 26 ? label.slice(0, 24) + '…' : label;
+}
+
+/** Measure exact horizontal pixel box of a `rel=...` edge bundle pill. */
+export function measureBundlePillSize(labelText: string): { width: number; height: number } {
+  const obb = measurePillObb(labelText, 0, 0, 10, 19, 18);
+  return { width: obb.halfW * 2, height: obb.halfH * 2 };
+}
+
+/** Measure exact horizontal pixel box of a two-part `[RT-Pxx | Category]` metro header badge. */
+export function measureZoneHeaderSize(
+  rtCode: string,
+  headerLabel: string
+): { width: number; height: number; capWidth: number } {
+  const capWidth = Math.max(46, Math.round(rtCode.length * 6.4 + 14));
+  const bodyWidth = Math.max(54, Math.round(headerLabel.length * 6.2 + 16));
+  return { width: capWidth + bodyWidth, height: 22, capWidth };
 }
 
 function compassOffset(dir: CompassDir, radius: number): { offset: Point; anchor: 'start' | 'middle' | 'end' } {
@@ -90,14 +122,7 @@ function compassOffset(dir: CompassDir, radius: number): { offset: Point; anchor
   }
 }
 
-function uprightAngle(dx: number, dy: number): number {
-  let deg = (Math.atan2(dy, dx) * 180) / Math.PI;
-  if (deg <= -90) deg += 180;
-  if (deg > 90) deg -= 180;
-  return deg;
-}
-
-function countCollisions(box: OrientedBox, obstacles: OrientedBox[], pad = 2): number {
+function countCollisions(box: OrientedBox, obstacles: OrientedBox[], pad: number): number {
   let hits = 0;
   for (const obs of obstacles) {
     if (obbIntersects(box, obs, pad)) hits++;
@@ -105,104 +130,130 @@ function countCollisions(box: OrientedBox, obstacles: OrientedBox[], pad = 2): n
   return hits;
 }
 
-function scoreBox(box: OrientedBox, obstacles: OrientedBox[], pad: number): CollisionScore {
-  return {
-    hardHits: countCollisions(box, obstacles, 0),
-    padHits: countCollisions(box, obstacles, pad)
-  };
+function scoreBox(
+  box: OrientedBox,
+  obstacles: OrientedBox[],
+  pad: number,
+  disallowedPolys: Point[][] = []
+): CollisionScore {
+  let hardHits = countCollisions(box, obstacles, 0);
+  for (const poly of disallowedPolys) {
+    if (obbIntersectsConvexPolygon(box, poly, 0)) hardHits++;
+  }
+  if (pad <= 0) {
+    return { hardHits, padHits: hardHits };
+  }
+  let padHits = countCollisions(box, obstacles, pad);
+  for (const poly of disallowedPolys) {
+    if (obbIntersectsConvexPolygon(box, poly, pad)) padHits++;
+  }
+  return { hardHits, padHits };
 }
 
-function isBetterScore(cand: CollisionScore, best: CollisionScore): boolean {
-  if (cand.hardHits !== best.hardHits) return cand.hardHits < best.hardHits;
-  return cand.padHits < best.padHits;
-}
-
-function isCleanScore(score: CollisionScore): boolean {
-  return score.hardHits === 0 && score.padHits === 0;
+function isBetterScore(next: CollisionScore, best: CollisionScore): boolean {
+  if (next.hardHits !== best.hardHits) return next.hardHits < best.hardHits;
+  return next.padHits < best.padHits;
 }
 
 function searchSpiralFallback(
-  anchorPt: Point,
-  text: string,
-  angleDeg: number,
-  anchor: 'start' | 'middle' | 'end',
-  fontSize: number,
+  center: Point,
+  buildBox: (px: number, py: number) => OrientedBox,
   obstacles: OrientedBox[],
   pad: number,
-  startRadius: number
-): { pos: Point; box: OrientedBox; score: CollisionScore } {
+  startRadius: number,
+  initialBest: { px: number; py: number; box: OrientedBox; score: CollisionScore },
+  disallowedPolys: Point[][] = []
+): { px: number; py: number; box: OrientedBox; score: CollisionScore } {
+  let best = initialBest;
+  const maxRings = 42;
   const anglesPerRing = 12;
-  const maxRings = 30;
-  const ringStep = 14;
-
-  let bestPos: Point = [anchorPt[0], anchorPt[1]];
-  let bestBox = measureLabelObb(text, anchorPt[0], anchorPt[1], anchor, fontSize, angleDeg);
-  let bestScore = WORST_SCORE;
+  const ringStep = 16;
 
   for (let ring = 0; ring < maxRings; ring++) {
     const rad = startRadius + ring * ringStep;
-    for (let k = 0; k < anglesPerRing; k++) {
-      const theta = (k * Math.PI * 2) / anglesPerRing;
-      const px = anchorPt[0] + rad * Math.cos(theta);
-      const py = anchorPt[1] + rad * Math.sin(theta);
-      const box = measureLabelObb(text, px, py, anchor, fontSize, angleDeg);
-      const score = scoreBox(box, obstacles, pad);
-      if (isBetterScore(score, bestScore)) {
-        bestScore = score;
-        bestPos = [px, py];
-        bestBox = box;
-        if (isCleanScore(score)) {
-          return { pos: bestPos, box: bestBox, score: bestScore };
-        }
+    for (let aIdx = 0; aIdx < anglesPerRing; aIdx++) {
+      const theta = ((aIdx * 360) / anglesPerRing + ring * 15) * (Math.PI / 180);
+      const px = center[0] + rad * Math.cos(theta);
+      const py = center[1] + rad * Math.sin(theta);
+      const box = buildBox(px, py);
+      const score = scoreBox(box, obstacles, pad, disallowedPolys);
+      if (isBetterScore(score, best.score)) {
+        best = { px, py, box, score };
+        if (score.hardHits === 0 && score.padHits === 0) return best;
       }
     }
   }
+  return best;
+}
 
-  return { pos: bestPos, box: bestBox, score: bestScore };
+function compassOrderFromAngle(angleDeg?: number, fallback: CompassDir = 'E'): CompassDir[] {
+  const allDirs: CompassDir[] = ['E', 'NE', 'N', 'NW', 'W', 'SW', 'S', 'SE'];
+  if (angleDeg === undefined || !Number.isFinite(angleDeg)) {
+    return [fallback, ...allDirs.filter(d => d !== fallback)];
+  }
+  const dirVec: Record<CompassDir, number> = {
+    E: 0, SE: 45, S: 90, SW: 135, W: 180, NW: -135, N: -90, NE: -45
+  };
+  return [...allDirs].sort((a, b) => {
+    const da = Math.abs((((angleDeg - dirVec[a] + 540) % 360) - 180));
+    const db = Math.abs((((angleDeg - dirVec[b] + 540) % 360) - 180));
+    return da - db;
+  });
+}
+
+function measureNodeBox(node: LabelPlacerNode, x: number, y: number, anchor: 'start' | 'middle' | 'end'): OrientedBox {
+  if (node.labelLines && node.labelLines.length > 0) {
+    const fontSize = node.isSeed ? 12 : 11;
+    const base = measureMultiLineObb(node.labelLines, x, y, anchor, fontSize, 14);
+    if (node.isSeed) {
+      return { ...base, halfW: base.halfW + 10, halfH: base.halfH + 4 };
+    }
+    return base;
+  }
+  const text = displayNodeLabel(node.label);
+  return measureLabelObb(text, x, y, anchor, node.isSeed ? 12 : 11, 0);
 }
 
 function placeRadialNodeLabel(
   node: LabelPlacerNode,
-  orderedDirs: CompassDir[],
+  dirs: CompassDir[],
   radii: number[],
   obstacles: OrientedBox[],
   labelBoxes: PlacedLabelBox[],
   pad: number
 ): void {
-  const text = displayNodeLabel(node.label);
   let bestOffset = node.labelOffset;
   let bestAnchor = node.labelAnchor;
-  let bestBox = measureLabelObb(text, node.x + bestOffset[0], node.y + bestOffset[1], bestAnchor, 11, 0);
+  let bestBox = measureNodeBox(node, node.x + bestOffset[0], node.y + bestOffset[1], bestAnchor);
   let bestScore = WORST_SCORE;
 
-  outerNode: for (const rad of radii) {
-    for (const dir of orderedDirs) {
+  outer: for (const rad of radii) {
+    for (const dir of dirs) {
       const cand = compassOffset(dir, rad);
-      const box = measureLabelObb(text, node.x + cand.offset[0], node.y + cand.offset[1], cand.anchor, 11, 0);
+      const box = measureNodeBox(node, node.x + cand.offset[0], node.y + cand.offset[1], cand.anchor);
       const score = scoreBox(box, obstacles, pad);
       if (isBetterScore(score, bestScore)) {
         bestScore = score;
         bestOffset = cand.offset;
         bestAnchor = cand.anchor;
         bestBox = box;
-        if (isCleanScore(score)) break outerNode;
+        if (score.hardHits === 0 && score.padHits === 0) break outer;
       }
     }
   }
 
-  if (!isCleanScore(bestScore)) {
+  if (bestScore.hardHits > 0) {
+    const fallbackStart = (radii[radii.length - 1] ?? 60) + 18;
     const spiral = searchSpiralFallback(
       [node.x, node.y],
-      text,
-      0,
-      'middle',
-      11,
+      (px, py) => measureNodeBox(node, px, py, 'middle'),
       obstacles,
       pad,
-      radii[0] + 14
+      fallbackStart,
+      { px: node.x + bestOffset[0], py: node.y + bestOffset[1], box: bestBox, score: bestScore }
     );
     if (isBetterScore(spiral.score, bestScore)) {
-      bestOffset = [spiral.pos[0] - node.x, spiral.pos[1] - node.y];
+      bestOffset = [spiral.px - node.x, spiral.py - node.y];
       bestAnchor = 'middle';
       bestBox = spiral.box;
     }
@@ -214,15 +265,57 @@ function placeRadialNodeLabel(
   labelBoxes.push({ kind: 'node', id: node.id, box: bestBox });
 }
 
+function buildZoneCandidateSegments(zone: LabelPlacerZone): Array<[Point, Point]> {
+  const segs: Array<[Point, Point]> = [];
+  const normalOrder: HexNormalDir[] = ['NE', 'NW', 'E', 'W', 'SE', 'SW'];
+  const prefNormal: HexNormalDir =
+    zone.preferredDir === 'N' ? 'NE' : zone.preferredDir === 'S' ? 'SE' : zone.preferredDir;
+  const candidateNormals: HexNormalDir[] = [prefNormal, ...normalOrder.filter(n => n !== prefNormal)];
+
+  for (const nDir of candidateNormals) {
+    const edge = zone.edgeMap[nDir];
+    if (edge && Math.hypot(edge[1][0] - edge[0][0], edge[1][1] - edge[0][1]) > 1e-3) {
+      segs.push(edge);
+    }
+  }
+  if (zone.points.length >= 2) {
+    for (let i = 0; i < zone.points.length; i++) {
+      const p0 = zone.points[i];
+      const p1 = zone.points[(i + 1) % zone.points.length];
+      if (Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) > 1e-3) {
+        segs.push([p0, p1]);
+      }
+    }
+  }
+  return segs;
+}
+
+function zoneCentroid(zone: LabelPlacerZone): Point | null {
+  if (zone.points.length > 0) {
+    const sx = zone.points.reduce((acc, p) => acc + p[0], 0);
+    const sy = zone.points.reduce((acc, p) => acc + p[1], 0);
+    return [sx / zone.points.length, sy / zone.points.length];
+  }
+  const edgeVerts: Point[] = [];
+  for (const edge of Object.values(zone.edgeMap)) {
+    if (edge) {
+      edgeVerts.push(edge[0], edge[1]);
+    }
+  }
+  if (edgeVerts.length === 0) return null;
+  return [
+    edgeVerts.reduce((acc, p) => acc + p[0], 0) / edgeVerts.length,
+    edgeVerts.reduce((acc, p) => acc + p[1], 0) / edgeVerts.length
+  ];
+}
+
 /**
- * Resolve collision-free positions for seed hubs, edge rel= labels, station URIs, and L0 zone headers
- * against station hex obstacles and previously placed labels using 4-axis SAT OBB checks.
- * Mutates `labelOffset`/`labelAnchor` on nodes, `labelPos`/`labelAngle` on edges, and
- * `labelPos`/`labelAngle`/`labelAnchor` on zones in place.
+ * Resolve collision-free horizontal positions for seed hub pills, edge bundle pills,
+ * 2-line station labels, and two-part RT-Pattern headers using 4-axis SAT OBB checks.
  */
 export function resolveNonOverlappingLabels(
   nodes: LabelPlacerNode[],
-  edges: LabelPlacerEdge[],
+  bundles: LabelPlacerBundle[],
   zones: LabelPlacerZone[],
   options?: LabelPlacerOptions
 ): LabelPlacerResult {
@@ -237,143 +330,181 @@ export function resolveNonOverlappingLabels(
     obstacles.push({ cx: n.x, cy: n.y, halfW: r + 6, halfH: r + 6, angleDeg: 0 });
   }
 
-  // Pass 1 — Seed hub URI labels
+  // Pass 1 — Seed Interchange Hub caption pill (all horizontal)
   const hubDirs: CompassDir[] = ['S', 'N', 'SW', 'SE', 'NW', 'NE', 'W', 'E'];
   const hubRadii = [
-    HEX_GRID_TOKENS.hub_outer_r + 26,
-    HEX_GRID_TOKENS.hub_outer_r + 44,
-    HEX_GRID_TOKENS.hub_outer_r + 62
+    HEX_GRID_TOKENS.hub_outer_r + 22,
+    HEX_GRID_TOKENS.hub_outer_r + 40,
+    HEX_GRID_TOKENS.hub_outer_r + 60
   ];
   for (const hub of nodes) {
     if (!hub.isSeed) continue;
     placeRadialNodeLabel(hub, hubDirs, hubRadii, obstacles, labelBoxes, nodePad);
   }
 
-  // Pass 2 — Edge rel= labels
-  for (const edge of edges) {
-    if (edge.spans.length === 0) continue;
+  // Pass 2 — Horizontal rel=... Bundle Pills (or legacy spans fallback)
+  for (const bundle of bundles) {
+    if (bundle.spans && bundle.spans.length === 0 && !bundle.trunkMid) continue;
 
-    let mainSpan = edge.spans[0];
-    let bestLen = -1;
-    for (const span of edge.spans) {
-      const len = Math.hypot(span[1][0] - span[0][0], span[1][1] - span[0][1]);
-      if (len > bestLen) {
-        bestLen = len;
-        mainSpan = span;
-      }
-    }
+    const pillSize =
+      bundle.pillWidth && bundle.pillHeight
+        ? { width: bundle.pillWidth, height: bundle.pillHeight }
+        : measureBundlePillSize(bundle.labelText);
 
-    const isZeroSpan = bestLen < 1e-3;
-    const dx = isZeroSpan ? 0 : mainSpan[1][0] - mainSpan[0][0];
-    const dy = isZeroSpan ? 0 : mainSpan[1][1] - mainSpan[0][1];
-    const nx = isZeroSpan ? 0 : -dy / bestLen;
-    const ny = isZeroSpan ? -1 : dx / bestLen;
-    const angle = isZeroSpan ? 0 : uprightAngle(dx, dy);
+    const buildPillBox = (px: number, py: number): OrientedBox => ({
+      cx: px,
+      cy: py,
+      halfW: pillSize.width * 0.5,
+      halfH: pillSize.height * 0.5,
+      angleDeg: 0
+    });
 
-    const tSlots = isZeroSpan ? [0] : [0.5, 0.38, 0.62, 0.3, 0.7, 0.22, 0.78];
-    const s = edge.perpSign >= 0 ? 1 : -1;
-    const perpDists = [13 * s, -13 * s, 22 * s, -22 * s, 32 * s, -32 * s, 42 * s, -42 * s, 54 * s, -54 * s];
-
-    let bestPos: Point = mainSpan[0];
-    let bestBox = measureLabelObb(edge.labelText, bestPos[0], bestPos[1], 'middle', 10, angle);
-    let bestScore = WORST_SCORE;
-
-    outerEdge: for (const pDist of perpDists) {
-      for (const t of tSlots) {
-        const px = mainSpan[0][0] + t * dx + nx * pDist;
-        const py = mainSpan[0][1] + t * dy + ny * pDist;
-        const box = measureLabelObb(edge.labelText, px, py, 'middle', 10, angle);
-        const score = scoreBox(box, obstacles, edgePad);
-        if (isBetterScore(score, bestScore)) {
-          bestScore = score;
-          bestPos = [px, py];
-          bestBox = box;
-          if (isCleanScore(score)) break outerEdge;
+    const candidates: Point[] = [];
+    if (bundle.trunkMid && bundle.trunkDir) {
+      const [mx, my] = bundle.trunkMid;
+      const [tx, ty] = bundle.trunkDir;
+      const tLen = Math.hypot(tx, ty) || 1;
+      const ux = tx / tLen;
+      const uy = ty / tLen;
+      const nx = -uy;
+      const ny = ux;
+      const alongShifts = [0, -22, 22, -46, 46];
+      const perpDists = [0, 18, -18, 34, -34, 52, -52];
+      for (const pDist of perpDists) {
+        for (const aShift of alongShifts) {
+          candidates.push([mx + ux * aShift + nx * pDist, my + uy * aShift + ny * pDist]);
         }
       }
+    } else if (bundle.spans && bundle.spans.length > 0) {
+      let mainSpan = bundle.spans[0];
+      let bestLen = -1;
+      for (const sp of bundle.spans) {
+        const l = Math.hypot(sp[1][0] - sp[0][0], sp[1][1] - sp[0][1]);
+        if (l > bestLen) {
+          bestLen = l;
+          mainSpan = sp;
+        }
+      }
+      const dx = mainSpan[1][0] - mainSpan[0][0];
+      const dy = mainSpan[1][1] - mainSpan[0][1];
+      const len = bestLen > 1e-3 ? bestLen : 1;
+      const ux = bestLen > 1e-3 ? dx / len : 1;
+      const uy = bestLen > 1e-3 ? dy / len : 0;
+      const nx = -uy;
+      const ny = ux;
+      const s = (bundle.perpSign ?? 1) >= 0 ? 1 : -1;
+      const perpDists = [0, 14 * s, -14 * s, 26 * s, -26 * s, 40 * s, -40 * s, 56 * s, -56 * s];
+      const tSlots = [0.5, 0.36, 0.64, 0.24, 0.76];
+      for (const pDist of perpDists) {
+        for (const t of tSlots) {
+          candidates.push([mainSpan[0][0] + t * dx + nx * pDist, mainSpan[0][1] + t * dy + ny * pDist]);
+        }
+      }
+    } else {
+      candidates.push(bundle.labelPos);
     }
 
-    if (!isCleanScore(bestScore)) {
-      const anchorPt: Point = isZeroSpan
-        ? mainSpan[0]
-        : [0.5 * (mainSpan[0][0] + mainSpan[1][0]), 0.5 * (mainSpan[0][1] + mainSpan[1][1])];
-      const spiral = searchSpiralFallback(anchorPt, edge.labelText, angle, 'middle', 10, obstacles, edgePad, 24);
+    let bestPos: Point = candidates[0] || bundle.labelPos;
+    let bestBox = buildPillBox(bestPos[0], bestPos[1]);
+    let bestScore = WORST_SCORE;
+
+    for (const [px, py] of candidates) {
+      const box = buildPillBox(px, py);
+      const score = scoreBox(box, obstacles, edgePad);
+      if (isBetterScore(score, bestScore)) {
+        bestScore = score;
+        bestPos = [px, py];
+        bestBox = box;
+        if (score.hardHits === 0 && score.padHits === 0) break;
+      }
+    }
+
+    if (bestScore.hardHits > 0) {
+      const anchorPt = bundle.trunkMid || bestPos;
+      const spiral = searchSpiralFallback(anchorPt, buildPillBox, obstacles, edgePad, 24, {
+        px: bestPos[0],
+        py: bestPos[1],
+        box: bestBox,
+        score: bestScore
+      });
       if (isBetterScore(spiral.score, bestScore)) {
-        bestPos = spiral.pos;
+        bestPos = [spiral.px, spiral.py];
         bestBox = spiral.box;
       }
     }
 
-    edge.labelPos = bestPos;
-    edge.labelAngle = angle;
+    bundle.labelPos = bestPos;
+    if (bundle.labelAngle !== undefined) bundle.labelAngle = 0;
     obstacles.push(bestBox);
-    labelBoxes.push({ kind: 'edge', id: edge.id, box: bestBox });
+    labelBoxes.push({ kind: 'bundle', id: bundle.id, box: bestBox });
   }
 
-  // Pass 3 — Station URI labels
-  const allDirs: CompassDir[] = ['N', 'S', 'E', 'W', 'NE', 'SE', 'NW', 'SW'];
+  // Pass 3 — Multi-line Station URI labels radiating along polar sector direction
   const stationRadii = [
     HEX_GRID_TOKENS.node_r + 24,
-    HEX_GRID_TOKENS.node_r + 40,
-    HEX_GRID_TOKENS.node_r + 56,
-    HEX_GRID_TOKENS.node_r + 72,
-    HEX_GRID_TOKENS.node_r + 88
+    HEX_GRID_TOKENS.node_r + 42,
+    HEX_GRID_TOKENS.node_r + 60,
+    HEX_GRID_TOKENS.node_r + 78,
+    HEX_GRID_TOKENS.node_r + 98
   ];
   for (const node of nodes) {
     if (node.isSeed) continue;
-    const orderedDirs: CompassDir[] = [
-      node.preferredDir,
-      ...allDirs.filter(d => d !== node.preferredDir)
-    ];
+    const orderedDirs = compassOrderFromAngle(node.preferredAngleDeg, node.preferredDir);
     placeRadialNodeLabel(node, orderedDirs, stationRadii, obstacles, labelBoxes, nodePad);
   }
 
-  // Pass 4 — L0 Pattern Zone headers placed outside hull along outward unit normal
-  const normalOrder: HexNormalDir[] = ['NE', 'NW', 'E', 'W', 'SE', 'SW'];
-  const normalOffsets = [14, 24, 34, 46, 58, 72];
-  const tangentShifts = [0, 26, -26, 52, -52, 80, -80];
-
+  // Pass 4 — Two-part horizontal RT-Pxx Metro-Line Header Badges outside zone hulls
   for (const zone of zones) {
-    const edgeMapEntries = Object.values(zone.edgeMap).filter((e): e is [Point, Point] => Boolean(e));
-    if (zone.points.length === 0 && edgeMapEntries.length === 0) continue;
+    const centroid = zoneCentroid(zone);
+    if (!centroid) continue;
+    const [cx, cy] = centroid;
 
-    const centroidPts =
-      zone.points.length > 0 ? zone.points : edgeMapEntries.flatMap(([p0, p1]) => [p0, p1]);
-    const cx = centroidPts.reduce((acc, p) => acc + p[0], 0) / centroidPts.length;
-    const cy = centroidPts.reduce((acc, p) => acc + p[1], 0) / centroidPts.length;
+    const headerDims =
+      zone.headerWidth && zone.headerHeight
+        ? { width: zone.headerWidth, height: zone.headerHeight }
+        : zone.rtCode && zone.headerLabel
+          ? measureZoneHeaderSize(zone.rtCode, zone.headerLabel)
+          : { width: Math.max(70, zone.label.length * 6.5 + 18), height: 22 };
 
-    const prefNormal: HexNormalDir =
-      zone.preferredDir === 'N' ? 'NE' : zone.preferredDir === 'S' ? 'SE' : zone.preferredDir;
-    const candidateNormals: HexNormalDir[] = [
-      prefNormal,
-      ...normalOrder.filter(n => n !== prefNormal)
-    ];
+    const buildHeaderBox = (px: number, py: number): OrientedBox => ({
+      cx: px,
+      cy: py,
+      halfW: headerDims.width * 0.5,
+      halfH: headerDims.height * 0.5,
+      angleDeg: 0
+    });
 
-    const candidateSegments: Array<[Point, Point]> = [];
-    for (const nDir of candidateNormals) {
-      const edge = zone.edgeMap[nDir];
-      if (edge && Math.hypot(edge[1][0] - edge[0][0], edge[1][1] - edge[0][1]) >= 1e-3) {
-        candidateSegments.push(edge);
+    // Reject headers intersecting non-owner L0 zone hulls so headers never drift into adjacent patterns
+    const otherZonePolys = zones
+      .filter(other => other.id !== zone.id && other.points.length >= 3)
+      .map(other => other.points);
+
+    const candidatePts: Point[] = [];
+    if (zone.points.length > 0) {
+      const targetAngleRad = ((zone.sectorMidDeg ?? Math.atan2(cy, cx) * (180 / Math.PI)) * Math.PI) / 180;
+      const ux = Math.cos(targetAngleRad);
+      const uy = Math.sin(targetAngleRad);
+      let maxProj = Number.NEGATIVE_INFINITY;
+      let anchorPt: Point = [cx, cy];
+      for (const [vx, vy] of zone.points) {
+        const proj = vx * ux + vy * uy;
+        if (proj > maxProj) {
+          maxProj = proj;
+          anchorPt = [vx, vy];
+        }
       }
-    }
-    if (zone.points.length >= 2) {
-      for (let i = 0; i < zone.points.length; i++) {
-        const p0 = zone.points[i];
-        const p1 = zone.points[(i + 1) % zone.points.length];
-        if (Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) >= 1e-3) {
-          candidateSegments.push([p0, p1]);
+      const nx = -uy;
+      const ny = ux;
+      for (const off of [26, 40, 56, 74]) {
+        for (const tShift of [0, 32, -32, 64, -64]) {
+          candidatePts.push([anchorPt[0] + ux * off + nx * tShift, anchorPt[1] + uy * off + ny * tShift]);
         }
       }
     }
 
-    let hasCandidate = false;
-    let bestPos: Point = [cx, cy];
-    let bestAngle = 0;
-    let bestBox = measureLabelObb(zone.label, cx, cy, 'middle', 9.5, 0);
-    let bestScore = WORST_SCORE;
-
-    outerZone: for (const normOff of normalOffsets) {
-      for (const [p0, p1] of candidateSegments) {
+    const segments = buildZoneCandidateSegments(zone);
+    for (const off of [24, 38, 54, 72]) {
+      for (const [p0, p1] of segments) {
         const mx = 0.5 * (p0[0] + p1[0]);
         const my = 0.5 * (p0[1] + p1[1]);
         const edx = p1[0] - p0[0];
@@ -382,45 +513,56 @@ export function resolveNonOverlappingLabels(
         if (elen < 1e-3) continue;
         const tx = edx / elen;
         const ty = edy / elen;
-
-        // Outward unit normal verified against zone centroid
         let nx = -ty;
         let ny = tx;
         if ((mx - cx) * nx + (my - cy) * ny < 0) {
           nx = -nx;
           ny = -ny;
         }
-        const angle = uprightAngle(edx, edy);
-
-        for (const tShift of tangentShifts) {
-          const px = mx + nx * normOff + tx * tShift;
-          const py = my + ny * normOff + ty * tShift;
-          const box = measureLabelObb(zone.label, px, py, 'middle', 9.5, angle);
-          const score = scoreBox(box, obstacles, nodePad);
-          if (!hasCandidate || isBetterScore(score, bestScore)) {
-            hasCandidate = true;
-            bestScore = score;
-            bestPos = [px, py];
-            bestAngle = angle;
-            bestBox = box;
-            if (isCleanScore(score)) break outerZone;
-          }
+        for (const tShift of [0, 30, -30, 62, -62]) {
+          candidatePts.push([mx + nx * off + tx * tShift, my + ny * off + ty * tShift]);
         }
       }
     }
 
-    if (!hasCandidate || !isCleanScore(bestScore)) {
-      const spiral = searchSpiralFallback([cx, cy], zone.label, 0, 'middle', 9.5, obstacles, nodePad, 32);
-      if (!hasCandidate || isBetterScore(spiral.score, bestScore)) {
-        bestPos = spiral.pos;
-        bestAngle = 0;
+    if (candidatePts.length === 0) candidatePts.push(zone.labelPos);
+
+    let bestPos: Point = candidatePts[0];
+    let bestBox = buildHeaderBox(bestPos[0], bestPos[1]);
+    let bestScore = WORST_SCORE;
+
+    for (const [px, py] of candidatePts) {
+      const box = buildHeaderBox(px, py);
+      const score = scoreBox(box, obstacles, nodePad, otherZonePolys);
+      if (isBetterScore(score, bestScore)) {
+        bestScore = score;
+        bestPos = [px, py];
+        bestBox = box;
+        if (score.hardHits === 0 && score.padHits === 0) break;
+      }
+    }
+
+    if (bestScore.hardHits > 0) {
+      const spiral = searchSpiralFallback(
+        bestPos,
+        buildHeaderBox,
+        obstacles,
+        nodePad,
+        36,
+        { px: bestPos[0], py: bestPos[1], box: bestBox, score: bestScore },
+        otherZonePolys
+      );
+      if (isBetterScore(spiral.score, bestScore)) {
+        bestPos = [spiral.px, spiral.py];
         bestBox = spiral.box;
       }
     }
 
     zone.labelPos = bestPos;
-    zone.labelAngle = bestAngle;
+    zone.labelAngle = 0;
     zone.labelAnchor = 'middle';
+    zone.headerWidth = headerDims.width;
+    zone.headerHeight = headerDims.height;
     obstacles.push(bestBox);
     labelBoxes.push({ kind: 'zone', id: zone.id, box: bestBox });
   }

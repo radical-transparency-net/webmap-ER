@@ -3,6 +3,7 @@ import {
   resolveNonOverlappingLabels,
   displayNodeLabel,
   LabelPlacerNode,
+  LabelPlacerBundle,
   LabelPlacerEdge,
   LabelPlacerZone
 } from '../src/ui/graph/hex-lace/label-placer';
@@ -400,6 +401,92 @@ describe('Hex-Lace Collision-Free Label Placer', () => {
     expect(labelBoxes).toHaveLength(6);
     expect(edges[0].labelAngle).toBe(0);
     assertZeroHardCollisions(labelBoxes, nodes);
+  });
+
+  it('places horizontal rel bundle pills, 2-line station labels, and two-part RT-Pxx headers with zero SAT collisions', () => {
+    const nodes: LabelPlacerNode[] = [
+      {
+        id: 'seed',
+        label: 'arms-mbon',
+        labelLines: ['arms-mbon'],
+        x: 0,
+        y: 0,
+        isSeed: true,
+        style: 'hub',
+        preferredDir: 'S',
+        labelOffset: [0, 58],
+        labelAnchor: 'middle'
+      },
+      {
+        id: 'n1',
+        label: 'arms-mbon.provenance.linkset.json',
+        labelLines: ['·provenance', '.linkset.json'],
+        x: 220,
+        y: -80,
+        style: 'normal',
+        preferredDir: 'NE',
+        preferredAngleDeg: -20,
+        labelOffset: [40, -20],
+        labelAnchor: 'start'
+      },
+      {
+        id: 'n2',
+        label: 'marineinfo.org/id/dataset/578',
+        labelLines: ['dataset: 578'],
+        x: -220,
+        y: 90,
+        style: 'normal',
+        preferredDir: 'SW',
+        preferredAngleDeg: 158,
+        labelOffset: [-40, 20],
+        labelAnchor: 'end'
+      }
+    ];
+
+    const bundles: LabelPlacerBundle[] = [
+      {
+        id: 'b-alt',
+        labelText: 'rel=alternate ×4',
+        trunkMid: [110, -40],
+        trunkDir: [0.94, -0.34],
+        labelPos: [110, -40],
+        pillWidth: 132,
+        pillHeight: 19
+      },
+      {
+        id: 'b-cite',
+        labelText: 'rel=cite-as ×3',
+        trunkMid: [-110, 45],
+        trunkDir: [-0.92, 0.38],
+        labelPos: [-110, 45],
+        pillWidth: 118,
+        pillHeight: 19
+      }
+    ];
+
+    const zones: LabelPlacerZone[] = [
+      {
+        id: 'zone-PT-03',
+        label: 'RT-P03 · Content Neg.',
+        rtCode: 'RT-P03',
+        headerLabel: 'Content Neg.',
+        points: [[160, -140], [280, -140], [290, -20], [170, -20]],
+        preferredDir: 'NE',
+        sectorMidDeg: -20,
+        edgeMap: { NE: [[160, -140], [280, -140]] },
+        labelPos: [220, -165],
+        labelAngle: 0,
+        labelAnchor: 'middle',
+        headerWidth: 148,
+        headerHeight: 22
+      }
+    ];
+
+    const res = resolveNonOverlappingLabels(nodes, bundles, zones);
+    expect(res.labelBoxes).toHaveLength(6);
+    assertZeroHardCollisions(res.labelBoxes, nodes);
+    expect(zones[0].labelAngle).toBe(0);
+    expect(zones[0].headerWidth).toBeGreaterThan(100);
   });
 });
 
