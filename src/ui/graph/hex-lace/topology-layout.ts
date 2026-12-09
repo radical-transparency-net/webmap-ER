@@ -18,21 +18,38 @@ import {
   CompassDir,
   HexNormalDir,
   obbCorners,
-  hexToPx,
-  stepCompass,
+  hexRingPoint,
+  snapMetroBearing,
+  routeTrunkBranchPath,
+  routeHexBypassPath,
   slotOffsets,
-  offsetPolyline,
-  trimPolylineToHexes,
-  buildFilletedPath,
   computeHexHullZone
 } from './lattice';
-import { PlacedLabelBox, resolveNonOverlappingLabels } from './label-placer';
+import {
+  canonicalizeStationUri,
+  extractSeedStem,
+  extractContextualLabel,
+  elideSeedPrefix,
+  disambiguateStationLabels,
+  formatStationLabelLines
+} from './uri-labels';
+import {
+  PlacedLabelBox,
+  measureBundlePillSize,
+  measureZoneHeaderSize,
+  resolveNonOverlappingLabels
+} from './label-placer';
 
 export type StationStyle = 'hub' | 'normal' | 'missing' | 'deprecated';
 
 export interface HexStationNode {
   id: string;
+  canonicalKey: string;
+  allTargetUris: string[];
+  incomingRels: string[];
+  hopDepth: 0 | 1 | 2 | 3;
   label: string;
+  labelLines: string[];
   fullUri: string;
   col: number;
   row: number;
@@ -43,6 +60,7 @@ export interface HexStationNode {
   familyKey: LinkFamilyKey | 'hub';
   patternKey: PatternGroupKey | 'hub';
   preferredDir: CompassDir;
+  preferredAngleDeg: number;
   isSeed?: boolean;
   isGhost?: boolean;
   rel?: string;
@@ -70,23 +88,46 @@ export interface HexTransitEdge {
   labelText: string;
   labelPos: Point;
   labelAngle: number;
+  bundleId: string;
   linkType?: string;
   profile?: string;
   sourceKind?: string;
+}
+
+export interface HexEdgeBundleLabel {
+  id: string;
+  source: string;
+  patternKey: PatternGroupKey;
+  rel: string;
+  count: number;
+  style: EdgeStyleKey;
+  isGhost: boolean;
+  edgeIds: string[];
+  labelText: string;
+  trunkMid: Point;
+  trunkDir: Point;
+  labelPos: Point;
+  pillWidth: number;
+  pillHeight: number;
 }
 
 export interface HexZone {
   id: string;
   familyKey: LinkFamilyKey;
   patternKey: PatternGroupKey;
+  rtCode: string;
+  headerLabel: string;
   label: string;
   points: Point[];
   shade: 0 | 1 | 2;
   preferredDir: CompassDir;
+  sectorMidDeg: number;
   edgeMap: Partial<Record<HexNormalDir, [Point, Point]>>;
   labelPos: Point;
   labelAngle: number;
   labelAnchor: 'start' | 'middle' | 'end';
+  headerWidth: number;
+  headerHeight: number;
 }
 
 export interface HexFamilySummary {
@@ -100,6 +141,7 @@ export interface HexPatternSummary {
   patternKey: PatternGroupKey;
   rtCode: string;
   label: string;
+  headerLabel: string;
   accentFamily: LinkFamilyKey;
   count: number;
   missingCount: number;
@@ -120,7 +162,9 @@ export interface HexTopologyLayout {
   seedUri: string;
   nodes: HexStationNode[];
   edges: HexTransitEdge[];
+  edgeBundles: HexEdgeBundleLabel[];
   zones: HexZone[];
+  hopRings: number[];
   activePatterns: HexPatternSummary[];
   activeFamilies: HexFamilySummary[];
   labelBoxes: PlacedLabelBox[];
@@ -130,8 +174,10 @@ export interface HexTopologyLayout {
 
 interface PendingItem {
   id: string;
-  sourceId: string;
-  targetId: string;
+  sourceCanonical: string;
+  sourceUri: string;
+  targetCanonical: string;
+  targetUri: string;
   rel: string;
   familyKey: LinkFamilyKey;
   patternKey: PatternGroupKey;
@@ -142,86 +188,79 @@ interface PendingItem {
   sourceKind?: string;
 }
 
-const SECTOR_CONFIGS: Record<number, CompassDir[]> = {
-  1: ['E'],
-  2: ['E', 'W'],
-  3: ['NE', 'SE', 'W'],
-  4: ['NE', 'SE', 'SW', 'NW'],
-  5: ['NE', 'E', 'SE', 'SW', 'NW'],
-  6: ['NE', 'E', 'SE', 'SW', 'W', 'NW']
-};
-const OVERFLOW_SECTORS: CompassDir[] = ['N', 'S', 'NE', 'SE', 'SW', 'NW'];
-
-const DIR_BEARING_DEG: Record<CompassDir, number> = {
-  E: 0,
-  SE: 60,
-  S: 90,
-  SW: 120,
-  W: 180,
-  NW: -120,
-  N: -90,
-  NE: -60
+const STYLE_PRIORITY: Record<EdgeStyleKey, number> = {
+  declared: 0,
+  transport: 1,
+  deprecated: 2,
+  inferred: 3
 };
 
 /** Format a URI into a concise display label using its final path segment or hostname. */
 export function formatUriLabel(uri: string): string {
-  try {
-    const u = new URL(uri);
-    const parts = u.pathname.split('/').filter(Boolean);
-    return parts.pop() || u.hostname;
-  } catch {
-    return uri.length > 18 ? uri.slice(-18) : uri;
-  }
-}
-
-function uprightAngle(dx: number, dy: number): number {
-  let deg = (Math.atan2(dy, dx) * 180) / Math.PI;
-  if (deg <= -90) deg += 180;
-  if (deg > 90) deg -= 180;
-  return deg;
-}
-
-function compassLabelOffset(dir: CompassDir, radius: number): { offset: Point; anchor: 'start' | 'middle' | 'end' } {
-  const pad = radius + 13;
-  switch (dir) {
-    case 'E':
-      return { offset: [pad, 4], anchor: 'start' };
-    case 'W':
-      return { offset: [-pad, 4], anchor: 'end' };
-    case 'NE':
-      return { offset: [pad * 0.78, -pad * 0.68], anchor: 'start' };
-    case 'SE':
-      return { offset: [pad * 0.78, pad * 0.88], anchor: 'start' };
-    case 'NW':
-      return { offset: [-pad * 0.78, -pad * 0.68], anchor: 'end' };
-    case 'SW':
-      return { offset: [-pad * 0.78, pad * 0.88], anchor: 'end' };
-    case 'N':
-      return { offset: [0, -pad - 2], anchor: 'middle' };
-    case 'S':
-      return { offset: [0, pad + 9], anchor: 'middle' };
-  }
-}
-
-function perpCompassStep(dir: CompassDir): CompassDir {
-  switch (dir) {
-    case 'E':
-    case 'W':
-      return 'S';
-    case 'NE':
-    case 'SW':
-      return 'SE';
-    case 'SE':
-    case 'NW':
-      return 'NE';
-    case 'N':
-    case 'S':
-      return 'E';
-  }
+  return extractContextualLabel(uri);
 }
 
 function isPatternKey(id?: string): id is PatternGroupKey {
   return !!id && id !== 'OTHER' && id in PATTERN_GROUPS;
+}
+
+function convexPolygonsOverlap(polyA: Point[], polyB: Point[]): boolean {
+  if (polyA.length < 3 || polyB.length < 3) return false;
+  for (const poly of [polyA, polyB]) {
+    for (let i = 0; i < poly.length; i++) {
+      const [ax, ay] = poly[i];
+      const [bx, by] = poly[(i + 1) % poly.length];
+      const nx = -(by - ay);
+      const ny = bx - ax;
+      const len = Math.hypot(nx, ny);
+      if (len < 1e-9) continue;
+      const ux = nx / len;
+      const uy = ny / len;
+
+      let minA = Number.POSITIVE_INFINITY;
+      let maxA = Number.NEGATIVE_INFINITY;
+      for (const [px, py] of polyA) {
+        const proj = px * ux + py * uy;
+        if (proj < minA) minA = proj;
+        if (proj > maxA) maxA = proj;
+      }
+      let minB = Number.POSITIVE_INFINITY;
+      let maxB = Number.NEGATIVE_INFINITY;
+      for (const [px, py] of polyB) {
+        const proj = px * ux + py * uy;
+        if (proj < minB) minB = proj;
+        if (proj > maxB) maxB = proj;
+      }
+      if (maxA <= minB + 1e-6 || maxB <= minA + 1e-6) return false;
+    }
+  }
+  return true;
+}
+
+function angleDegToCompass(deg: number): CompassDir {
+  const norm = ((deg % 360) + 360) % 360;
+  if (norm < 22.5 || norm >= 337.5) return 'E';
+  if (norm < 67.5) return 'SE';
+  if (norm < 112.5) return 'S';
+  if (norm < 157.5) return 'SW';
+  if (norm < 202.5) return 'W';
+  if (norm < 247.5) return 'NW';
+  if (norm < 292.5) return 'N';
+  return 'NE';
+}
+
+function compassLabelOffset(dir: CompassDir, radius: number): { offset: Point; anchor: 'start' | 'middle' | 'end' } {
+  const pad = radius + 24;
+  switch (dir) {
+    case 'E': return { offset: [pad, 4], anchor: 'start' };
+    case 'W': return { offset: [-pad, 4], anchor: 'end' };
+    case 'NE': return { offset: [pad * 0.78, -pad * 0.68], anchor: 'start' };
+    case 'SE': return { offset: [pad * 0.78, pad * 0.88], anchor: 'start' };
+    case 'NW': return { offset: [-pad * 0.78, -pad * 0.68], anchor: 'end' };
+    case 'SW': return { offset: [-pad * 0.78, pad * 0.88], anchor: 'end' };
+    case 'N': return { offset: [0, -pad - 2], anchor: 'middle' };
+    case 'S': return { offset: [0, pad + 9], anchor: 'middle' };
+  }
 }
 
 function resolveRelevantPatterns(
@@ -260,14 +299,16 @@ function resolveRelevantPatterns(
   return relevant;
 }
 
-/** Build a stable RT-Pattern hex-lattice transit layout with collision-free labels and L0 hull zones. */
+/** Build a stable RT-Pattern concentric hex-ring transit layout with deduplicated stations and horizontal pills. */
 export function buildHexTopologyLayout(
   seedUri: string,
   links: DiscoveredLink[],
   options: HexTopologyOptions = {}
 ): HexTopologyLayout {
   const gridR = HEX_GRID_TOKENS.r;
-  const rootId = seedUri || 'https://example.org/resource';
+  const rootRaw = seedUri || 'https://example.org/resource';
+  const rootCanon = canonicalizeStationUri(rootRaw);
+  const seedStem = extractSeedStem(rootRaw);
   const showMissing = options.showMissingLinks !== false;
   const showNonRt = !!options.showNonRtLinks;
 
@@ -283,47 +324,88 @@ export function buildHexTopologyLayout(
     visibleLinks.push(l);
   }
 
-  // 2. Resolve relevant RT-Patterns purely from URI links & deduced pattern (ignoring activePatternId)
+  // 2. Resolve relevant RT-Patterns & missing gap entries (ignoring activePatternId)
   const relevantPatterns = resolveRelevantPatterns(visibleLinks, options.report, options.deducedPatternId);
-
-  // Collect missing relations for relevant patterns, assigned to canonical primary pattern homes
+  const visibleRelSet = new Set(visibleLinks.map(l => l.rel.toLowerCase().trim()));
   const missingEntries: Array<{ rel: string; patternKey: PatternGroupKey }> = [];
   const seenMissing = new Set<string>();
+
   if (showMissing && options.report) {
     for (const patKey of PATTERN_GROUP_ORDER) {
       if (patKey === 'OTHER' || !relevantPatterns.has(patKey)) continue;
       const patReport = options.report.patterns.find(p => p.patternId === patKey);
       if (!patReport) continue;
       for (const rel of [...patReport.missingRequired, ...patReport.missingRecommended]) {
-        const norm = rel.toLowerCase();
-        if (seenMissing.has(norm)) continue;
-        if (visibleLinks.some(l => l.rel.toLowerCase() === norm)) continue;
+        const norm = rel.toLowerCase().trim();
+        if (seenMissing.has(norm) || visibleRelSet.has(norm)) continue;
         seenMissing.add(norm);
         const owner = resolvePrimaryPatternGroup(rel);
         const targetPatternKey: PatternGroupKey =
           owner !== 'OTHER' && relevantPatterns.has(owner) ? owner : patKey;
-        missingEntries.push({
-          rel,
-          patternKey: targetPatternKey
-        });
+        missingEntries.push({ rel, patternKey: targetPatternKey });
       }
     }
   }
 
-  // 3. Build pending edge items
-  const knownTargets = new Set(visibleLinks.map(l => l.target));
-  const pending: PendingItem[] = [];
+  // 3. Canonicalize targets & build pending items + station records
+  interface StationAcc {
+    canonicalKey: string;
+    preferredUri: string;
+    allUris: Set<string>;
+    incomingItems: PendingItem[];
+    isGhost: boolean;
+    ghostRel?: string;
+  }
 
+  const stations = new Map<string, StationAcc>();
+  const touchStation = (canonKey: string, rawUri: string, isGhost: boolean, ghostRel?: string): StationAcc => {
+    const existing = stations.get(canonKey);
+    if (existing) {
+      existing.allUris.add(rawUri);
+      // Prefer https URI over http URI when both exist
+      if (rawUri.toLowerCase().startsWith('https://') && existing.preferredUri.toLowerCase().startsWith('http://')) {
+        existing.preferredUri = rawUri;
+      }
+      return existing;
+    }
+    const acc: StationAcc = {
+      canonicalKey: canonKey,
+      preferredUri: rawUri,
+      allUris: new Set([rawUri]),
+      incomingItems: [],
+      isGhost,
+      ghostRel
+    };
+    stations.set(canonKey, acc);
+    return acc;
+  };
+
+  // Pre-register known target canonical keys so anchor resolution matches merged targets reliably
+  const knownTargetCanon = new Set<string>();
+  for (const l of visibleLinks) {
+    const c = canonicalizeStationUri(l.target);
+    if (c.key !== rootCanon.key) {
+      knownTargetCanon.add(c.key);
+      touchStation(c.key, l.target, false);
+    }
+  }
+
+  const pending: PendingItem[] = [];
   visibleLinks.forEach((l, idx) => {
+    const tgtC = canonicalizeStationUri(l.target);
+    const ancC = l.anchor ? canonicalizeStationUri(l.anchor) : null;
+    const srcKey = ancC && ancC.key !== rootCanon.key && knownTargetCanon.has(ancC.key) ? ancC.key : rootCanon.key;
+    if (srcKey === tgtC.key) return; // skip self-loop
+
     const { familyKey } = resolveLinkFamily(l.rel);
     const patternKey = resolvePrimaryPatternGroup(l.rel);
     const isTransport = familyKey === 'transport' || l.source === 'sitemap-xml';
-    const anchorMatch = l.anchor && l.anchor !== rootId && knownTargets.has(l.anchor) ? l.anchor : rootId;
-    if (anchorMatch === l.target) return;
-    pending.push({
+    const item: PendingItem = {
       id: `edge-${idx}-${l.rel}`,
-      sourceId: anchorMatch,
-      targetId: l.target,
+      sourceCanonical: srcKey,
+      sourceUri: srcKey === rootCanon.key ? rootRaw : (stations.get(srcKey)?.preferredUri || l.anchor || rootRaw),
+      targetCanonical: tgtC.key,
+      targetUri: stations.get(tgtC.key)?.preferredUri || l.target,
       rel: l.rel,
       familyKey,
       patternKey,
@@ -332,470 +414,643 @@ export function buildHexTopologyLayout(
       linkType: l.type,
       profile: l.profile,
       sourceKind: l.source
-    });
+    };
+    pending.push(item);
+    if (tgtC.key !== rootCanon.key) {
+      touchStation(tgtC.key, l.target, false).incomingItems.push(item);
+    }
   });
 
   missingEntries.forEach((entry, idx) => {
     const { familyKey } = resolveLinkFamily(entry.rel);
-    pending.push({
+    const ghostKey = `ghost-${entry.rel}`;
+    const item: PendingItem = {
       id: `ghost-edge-${idx}-${entry.rel}`,
-      sourceId: rootId,
-      targetId: `ghost-${entry.rel}`,
+      sourceCanonical: rootCanon.key,
+      sourceUri: rootRaw,
+      targetCanonical: ghostKey,
+      targetUri: ghostKey,
       rel: entry.rel,
       familyKey,
       patternKey: entry.patternKey,
       style: 'inferred',
       isGhost: true
-    });
+    };
+    pending.push(item);
+    touchStation(ghostKey, ghostKey, true, entry.rel).incomingItems.push(item);
   });
 
-  // 4. Create root Interchange Hub at (0,0)
-  const nodes: HexStationNode[] = [];
-  const nodeMap = new Map<string, HexStationNode>();
-  const occupied = new Set<string>(['0,0']);
+  // 4. BFS hop depth from root (promoting unreachable anchor cycles to hop 1; maxDepth = 3)
+  const adj = new Map<string, string[]>();
+  for (const it of pending) {
+    const list = adj.get(it.sourceCanonical) || [];
+    if (!list.includes(it.targetCanonical)) list.push(it.targetCanonical);
+    adj.set(it.sourceCanonical, list);
+  }
 
-  const rootNode: HexStationNode = {
-    id: rootId,
-    label: formatUriLabel(rootId),
-    fullUri: rootId,
+  // Track full unbounded reachability so depth-4+ nodes in root-connected chains are NOT re-promoted
+  const unboundedReachable = new Set<string>();
+  const markUnbounded = (start: string) => {
+    if (unboundedReachable.has(start)) return;
+    unboundedReachable.add(start);
+    const q: string[] = [start];
+    while (q.length > 0) {
+      const c = q.shift()!;
+      for (const nxt of adj.get(c) || []) {
+        if (!unboundedReachable.has(nxt)) {
+          unboundedReachable.add(nxt);
+          q.push(nxt);
+        }
+      }
+    }
+  };
+  markUnbounded(rootCanon.key);
+
+  const hopDepthMap = new Map<string, 0 | 1 | 2 | 3>([[rootCanon.key, 0]]);
+  const primaryParent = new Map<string, string>();
+  const bfsQueue: string[] = [rootCanon.key];
+  while (bfsQueue.length > 0) {
+    const cur = bfsQueue.shift()!;
+    const curDepth = hopDepthMap.get(cur) ?? 0;
+    if (curDepth >= 3) continue;
+    for (const nxt of adj.get(cur) || []) {
+      if (nxt === rootCanon.key || hopDepthMap.has(nxt)) continue;
+      hopDepthMap.set(nxt, (curDepth + 1) as 1 | 2 | 3);
+      primaryParent.set(nxt, cur);
+      bfsQueue.push(nxt);
+    }
+  }
+
+  // Promote genuinely disconnected anchor cycles (unreachable from root at any depth)
+  for (const key of stations.keys()) {
+    if (!unboundedReachable.has(key)) {
+      markUnbounded(key);
+      hopDepthMap.set(key, 1);
+      primaryParent.set(key, rootCanon.key);
+      const subQueue = [key];
+      while (subQueue.length > 0) {
+        const cur = subQueue.shift()!;
+        const d = hopDepthMap.get(cur) ?? 1;
+        if (d >= 3) continue;
+        for (const nxt of adj.get(cur) || []) {
+          if (nxt === rootCanon.key || hopDepthMap.has(nxt)) continue;
+          hopDepthMap.set(nxt, (d + 1) as 2 | 3);
+          primaryParent.set(nxt, cur);
+          subQueue.push(nxt);
+        }
+      }
+    }
+  }
+
+  // Filter out edges whose source/target exceeded maxDepth=3
+  const reachablePending = pending.filter(
+    it => hopDepthMap.has(it.sourceCanonical) && hopDepthMap.has(it.targetCanonical)
+  );
+
+  // 5. Choose primary pattern & primary rel for each station
+  const stationMeta = new Map<
+    string,
+    { patternKey: PatternGroupKey; primaryRel: string; primaryStyle: EdgeStyleKey; familyKey: LinkFamilyKey; provenance?: string; sourceKind?: string }
+  >();
+
+  for (const [key, acc] of stations.entries()) {
+    if (!hopDepthMap.has(key)) continue;
+    const sortedIncoming = [...acc.incomingItems].sort(
+      (a, b) =>
+        STYLE_PRIORITY[a.style] - STYLE_PRIORITY[b.style] ||
+        PATTERN_GROUP_ORDER.indexOf(a.patternKey) - PATTERN_GROUP_ORDER.indexOf(b.patternKey) ||
+        a.rel.localeCompare(b.rel)
+    );
+    const best = sortedIncoming[0];
+    if (!best) continue;
+    const parentKey = primaryParent.get(key);
+    const parentMeta = parentKey && parentKey !== rootCanon.key ? stationMeta.get(parentKey) : undefined;
+    // Keep Hop-2 / Hop-3 stations grouped inside their parent's sector
+    const ownerPattern =
+      (hopDepthMap.get(key) ?? 1) > 1 && parentMeta ? parentMeta.patternKey : best.patternKey;
+    const prov = options.provenanceHistory?.find(
+      p => acc.allUris.has(p.targetUri) || p.rel.toLowerCase() === best.rel.toLowerCase()
+    );
+    stationMeta.set(key, {
+      patternKey: ownerPattern,
+      primaryRel: best.rel.toLowerCase().trim(),
+      primaryStyle: best.style,
+      familyKey: best.familyKey,
+      provenance: prov?.source,
+      sourceKind: best.sourceKind
+    });
+  }
+
+  // Re-ensure Hop-2 and Hop-3 resolve parent's sector cleanly even if Map iteration wasn't BFS-ordered
+  for (const depth of [2, 3] as const) {
+    for (const [key, d] of hopDepthMap.entries()) {
+      if (d !== depth) continue;
+      const pKey = primaryParent.get(key);
+      const pMeta = pKey ? stationMeta.get(pKey) : undefined;
+      const cur = stationMeta.get(key);
+      if (pMeta && cur) cur.patternKey = pMeta.patternKey;
+    }
+  }
+
+  // 6. Smart non-truncated labels + same-basename disambiguation
+  const nonGhostItems = Array.from(stations.values())
+    .filter(acc => hopDepthMap.has(acc.canonicalKey) && !acc.isGhost)
+    .map(acc => {
+      const meta = stationMeta.get(acc.canonicalKey);
+      const rawLabel = extractContextualLabel(acc.preferredUri, meta?.primaryRel);
+      const primaryLabel = elideSeedPrefix(rawLabel, seedStem);
+      return { id: acc.canonicalKey, preferredUri: acc.preferredUri, primaryLabel };
+    });
+  const sublabels = disambiguateStationLabels(nonGhostItems);
+
+  // 7. Compute proportional RT-Pattern sectors & per-rel sub-wedges on concentric hexagonal hop rings
+  const populatedPatterns = PATTERN_GROUP_ORDER.filter(pk =>
+    Array.from(stationMeta.values()).some(m => m.patternKey === pk)
+  );
+  const hop1Keys = Array.from(stations.keys()).filter(k => hopDepthMap.get(k) === 1);
+  const hop2Keys = Array.from(stations.keys()).filter(k => hopDepthMap.get(k) === 2);
+  const hop3Keys = Array.from(stations.keys()).filter(k => hopDepthMap.get(k) === 3);
+
+  const sectorSpans = new Map<PatternGroupKey, { startDeg: number; endDeg: number; midDeg: number }>();
+  if (populatedPatterns.length === 1) {
+    const pk = populatedPatterns[0];
+    sectorSpans.set(pk, { startDeg: -65, endDeg: 65, midDeg: 0 });
+  } else if (populatedPatterns.length >= 2) {
+    const nPat = populatedPatterns.length;
+    const weights = populatedPatterns.map(pk => {
+      let w = 0;
+      for (const [k, d] of hopDepthMap.entries()) {
+        if (d === 0 || stationMeta.get(k)?.patternKey !== pk) continue;
+        w += d === 1 ? 1 : 0.55;
+      }
+      return Math.max(1, w);
+    });
+
+    if (nPat === 2) {
+      const totalW = weights[0] + weights[1];
+      const s0 = Math.max(48, Math.min(136, (weights[0] / totalW) * 272));
+      const s1 = Math.max(48, Math.min(136, (weights[1] / totalW) * 272));
+      sectorSpans.set(populatedPatterns[0], { startDeg: -s0 * 0.5, endDeg: s0 * 0.5, midDeg: 0 });
+      sectorSpans.set(populatedPatterns[1], { startDeg: 180 - s1 * 0.5, endDeg: 180 + s1 * 0.5, midDeg: 180 });
+    } else {
+      const gutterDeg = Math.max(11, Math.min(18, Math.floor(120 / nPat)));
+      const usableDeg = Math.max(60, 360 - nPat * gutterDeg);
+      const minSweep = Math.max(12, Math.min(18, Math.floor((usableDeg * 0.5) / nPat)));
+      const maxSweep = 136;
+
+      const sweeps = new Array<number>(nPat).fill(minSweep);
+      let remDeg = Math.max(0, usableDeg - minSweep * nPat);
+      const capped = new Array<boolean>(nPat).fill(false);
+      while (remDeg > 1e-4) {
+        let uncappedW = 0;
+        for (let i = 0; i < nPat; i++) {
+          if (!capped[i]) uncappedW += weights[i];
+        }
+        if (uncappedW <= 0) break;
+        let distributed = 0;
+        for (let i = 0; i < nPat; i++) {
+          if (capped[i]) continue;
+          const share = (weights[i] / uncappedW) * remDeg;
+          const room = maxSweep - sweeps[i];
+          if (share >= room) {
+            sweeps[i] = maxSweep;
+            capped[i] = true;
+            distributed += room;
+          } else {
+            sweeps[i] += share;
+            distributed += share;
+          }
+        }
+        if (distributed < 1e-4) break;
+        remDeg -= distributed;
+      }
+
+      const extraGutter = remDeg / nPat;
+      let cursorDeg = -75;
+      populatedPatterns.forEach((pk, idx) => {
+        const startDeg = cursorDeg;
+        const endDeg = cursorDeg + sweeps[idx];
+        sectorSpans.set(pk, { startDeg, endDeg, midDeg: 0.5 * (startDeg + endDeg) });
+        cursorDeg = endDeg + gutterDeg + extraGutter;
+      });
+    }
+  }
+
+  // Assign angles monotonically along each pattern's per-rel sub-wedges (Hop 1), then spread Hop 2 & Hop 3 children
+  const stationAnglesDeg = new Map<string, number>();
+  let minIntraStepDeg = Number.POSITIVE_INFINITY;
+  for (const pk of populatedPatterns) {
+    const span = sectorSpans.get(pk)!;
+    const patHop1 = hop1Keys
+      .filter(k => stationMeta.get(k)?.patternKey === pk)
+      .sort((a, b) => {
+        const ma = stationMeta.get(a)!;
+        const mb = stationMeta.get(b)!;
+        const gA = stations.get(a)?.isGhost ? 1 : 0;
+        const gB = stations.get(b)?.isGhost ? 1 : 0;
+        return gA - gB || ma.primaryRel.localeCompare(mb.primaryRel) || a.localeCompare(b);
+      });
+
+    if (patHop1.length === 0) continue;
+    const innerPad = Math.min(8, Math.max(3, (span.endDeg - span.startDeg) * 0.12));
+    const usableStart = span.startDeg + innerPad;
+    const usableEnd = span.endDeg - innerPad;
+
+    if (patHop1.length === 1) {
+      stationAnglesDeg.set(patHop1[0], span.midDeg);
+    } else {
+      // Reserve small visual sub-gaps between distinct rel groups
+      let relSwitches = 0;
+      for (let i = 1; i < patHop1.length; i++) {
+        if (stationMeta.get(patHop1[i])?.primaryRel !== stationMeta.get(patHop1[i - 1])?.primaryRel) {
+          relSwitches++;
+        }
+      }
+      const gapDeg = relSwitches > 0 ? Math.min(4, (usableEnd - usableStart) / (relSwitches * 3 + patHop1.length)) : 0;
+      const slotSpan = usableEnd - usableStart - relSwitches * gapDeg;
+      let cursor = usableStart;
+      let prevAng: number | null = null;
+      patHop1.forEach((k, idx) => {
+        if (idx > 0 && stationMeta.get(k)?.primaryRel !== stationMeta.get(patHop1[idx - 1])?.primaryRel) {
+          cursor += gapDeg;
+        }
+        const frac = idx / Math.max(patHop1.length - 1, 1);
+        const ang = cursor + frac * slotSpan;
+        stationAnglesDeg.set(k, ang);
+        if (prevAng !== null && ang - prevAng < minIntraStepDeg) {
+          minIntraStepDeg = ang - prevAng;
+        }
+        prevAng = ang;
+      });
+    }
+  }
+
+  for (const depth of [2, 3] as const) {
+    const parentGroups = new Map<string, string[]>();
+    const tierKeys = depth === 2 ? hop2Keys : hop3Keys;
+    for (const k of tierKeys) {
+      const p = primaryParent.get(k) || rootCanon.key;
+      const arr = parentGroups.get(p) || [];
+      arr.push(k);
+      parentGroups.set(p, arr);
+    }
+    for (const [p, children] of parentGroups.entries()) {
+      children.sort();
+      const baseAngle = stationAnglesDeg.get(p) ?? 0;
+      const pk = stationMeta.get(children[0])?.patternKey;
+      const sector = pk ? sectorSpans.get(pk) : undefined;
+      if (children.length === 1) {
+        stationAnglesDeg.set(children[0], baseAngle);
+      } else {
+        const halfSpread = Math.min(18, Math.max(8, children.length * 4.5));
+        children.forEach((child, idx) => {
+          const offset = ((idx / (children.length - 1)) - 0.5) * 2 * halfSpread;
+          let ang = baseAngle + offset;
+          if (sector && populatedPatterns.length > 1) {
+            ang = Math.max(sector.startDeg + 3, Math.min(sector.endDeg - 3, ang));
+          }
+          stationAnglesDeg.set(child, ang);
+        });
+      }
+    }
+  }
+
+  // Size concentric hexagonal hop rings so both sibling hexes and L0 pattern zone hulls stay disjoint
+  const effHop1Count = Math.max(hop1Keys.length + populatedPatterns.length * 0.75, 4);
+  const minSiblingR1 =
+    Number.isFinite(minIntraStepDeg) && minIntraStepDeg > 0.5
+      ? Math.min(950, Math.ceil(46 / (0.866 * 2 * Math.sin((minIntraStepDeg * Math.PI) / 360))))
+      : 0;
+  let r1 = Math.max(225, Math.ceil((effHop1Count * 94) / (2 * Math.PI)), minSiblingR1);
+  const gap12 = Math.max(170, Math.ceil((hop2Keys.length * 90) / (2 * Math.PI)) * 0.45);
+  const gap23 = Math.max(160, Math.ceil((hop3Keys.length * 88) / (2 * Math.PI)) * 0.40);
+
+  if (populatedPatterns.length > 1) {
+    for (let iter = 0; iter < 20; iter++) {
+      const candR2 = r1 + gap12;
+      const candR3 = candR2 + gap23;
+      const testPolys: Point[][] = [];
+      for (const pk of populatedPatterns) {
+        const pts: Point[] = [];
+        for (const [k, d] of hopDepthMap.entries()) {
+          if (!d || stationMeta.get(k)?.patternKey !== pk) continue;
+          const ringR = d === 1 ? r1 : d === 2 ? candR2 : candR3;
+          const ang = stationAnglesDeg.get(k) ?? (sectorSpans.get(pk)?.midDeg ?? 0);
+          pts.push(hexRingPoint((ang * Math.PI) / 180, ringR));
+        }
+        if (pts.length > 0) {
+          testPolys.push(computeHexHullZone(pts, gridR, 0.85).points);
+        }
+      }
+      let hit = false;
+      for (let i = 0; i < testPolys.length && !hit; i++) {
+        for (let j = i + 1; j < testPolys.length; j++) {
+          if (convexPolygonsOverlap(testPolys[i], testPolys[j])) {
+            hit = true;
+            break;
+          }
+        }
+      }
+      if (!hit) break;
+      r1 += 36;
+    }
+  }
+
+  const r2 = r1 + gap12;
+  const r3 = r2 + gap23;
+  const hopRings = hop3Keys.length > 0 ? [r1, r2, r3] : hop2Keys.length > 0 ? [r1, r2] : [r1];
+
+  // 8. Build HexStationNodes on concentric hexagonal perimeters
+  const nodes: HexStationNode[] = [];
+  const nodeByCanonical = new Map<string, HexStationNode>();
+  const zoneMembers = new Map<PatternGroupKey, Point[]>();
+
+  const seedDisplay = seedStem || rootRaw;
+  const seedNode: HexStationNode = {
+    id: rootRaw,
+    canonicalKey: rootCanon.key,
+    allTargetUris: [rootRaw],
+    incomingRels: [],
+    hopDepth: 0,
+    label: seedDisplay,
+    labelLines: [seedDisplay],
+    fullUri: rootRaw,
     col: 0,
     row: 0,
     x: 0,
     y: 0,
-    stationType: inferStationType('', rootId, true),
+    stationType: inferStationType('', rootRaw, true),
     style: 'hub',
     familyKey: 'hub',
     patternKey: 'hub',
     preferredDir: 'S',
+    preferredAngleDeg: 90,
     isSeed: true,
-    labelOffset: [0, HEX_GRID_TOKENS.hub_outer_r + 16],
+    labelOffset: [0, HEX_GRID_TOKENS.hub_outer_r + 22],
     labelAnchor: 'middle'
   };
-  nodes.push(rootNode);
-  nodeMap.set(rootId, rootNode);
+  nodes.push(seedNode);
+  nodeByCanonical.set(rootCanon.key, seedNode);
 
-  // 5. Group items by RT-Pattern subgroup & keep unreachable anchor chains promoted cleanly
-  const patternBuckets = new Map<PatternGroupKey, PendingItem[]>();
-  const addToBucket = (item: PendingItem, pk: PatternGroupKey) => {
-    const arr = patternBuckets.get(pk) || [];
-    arr.push(item);
-    patternBuckets.set(pk, arr);
-  };
+  for (const key of Array.from(stations.keys())) {
+    const depth = hopDepthMap.get(key);
+    const meta = stationMeta.get(key);
+    const acc = stations.get(key);
+    if (!depth || !meta || !acc) continue;
 
-  for (const item of pending) {
-    if (item.sourceId === rootId) {
-      addToBucket(item, item.patternKey);
-    }
+    const ringR = depth === 1 ? r1 : depth === 2 ? r2 : r3;
+    const angleDeg = stationAnglesDeg.get(key) ?? (sectorSpans.get(meta.patternKey)?.midDeg ?? 0);
+    const [x, y] = hexRingPoint((angleDeg * Math.PI) / 180, ringR);
+    const dir = angleDegToCompass(angleDeg);
+    const { offset, anchor } = compassLabelOffset(dir, HEX_GRID_TOKENS.node_r);
+
+    const rawLabel = acc.isGhost
+      ? `Missing: rel="${acc.ghostRel || meta.primaryRel}"`
+      : elideSeedPrefix(extractContextualLabel(acc.preferredUri, meta.primaryRel), seedStem);
+    const labelLines = acc.isGhost
+      ? [`Missing:`, `rel="${acc.ghostRel || meta.primaryRel}"`]
+      : formatStationLabelLines(rawLabel, sublabels.get(key), 22);
+
+    const relList = Array.from(new Set(acc.incomingItems.map(i => i.rel))).sort();
+    const node: HexStationNode = {
+      id: acc.preferredUri,
+      canonicalKey: key,
+      allTargetUris: Array.from(acc.allUris),
+      incomingRels: relList,
+      hopDepth: depth,
+      label: labelLines.join(' '),
+      labelLines,
+      fullUri: acc.isGhost ? `Missing relation rel="${acc.ghostRel || meta.primaryRel}"` : acc.preferredUri,
+      col: Math.round(x / (Math.sqrt(3) * gridR)),
+      row: Math.round(y / (1.5 * gridR)),
+      x,
+      y,
+      stationType: inferStationType(meta.primaryRel, acc.preferredUri, false),
+      style: acc.isGhost ? 'missing' : meta.primaryStyle === 'deprecated' ? 'deprecated' : 'normal',
+      familyKey: meta.familyKey,
+      patternKey: meta.patternKey,
+      preferredDir: dir,
+      preferredAngleDeg: angleDeg,
+      isGhost: acc.isGhost,
+      rel: meta.primaryRel,
+      badge: acc.isGhost ? '?' : undefined,
+      source: meta.sourceKind,
+      provenance: meta.provenance,
+      labelOffset: offset,
+      labelAnchor: anchor
+    };
+    nodes.push(node);
+    nodeByCanonical.set(key, node);
+
+    const pts = zoneMembers.get(meta.patternKey) || [];
+    pts.push([x, y]);
+    zoneMembers.set(meta.patternKey, pts);
   }
 
-  function computeReachableFromRoot(): Set<string> {
-    const adj = new Map<string, string[]>();
-    for (const item of pending) {
-      const list = adj.get(item.sourceId) || [];
-      list.push(item.targetId);
-      adj.set(item.sourceId, list);
-    }
-    const visited = new Set<string>([rootId]);
-    const queue: string[] = [rootId];
-    while (queue.length > 0) {
-      const curr = queue.shift()!;
-      for (const nxt of adj.get(curr) || []) {
-        if (!visited.has(nxt)) {
-          visited.add(nxt);
-          queue.push(nxt);
-        }
-      }
-    }
-    return visited;
+  // 9. Bundle edges by (sourceCanonical, patternKey, rel, isGhost) & route snapped 60/45 tracks
+  const bundleGroups = new Map<string, PendingItem[]>();
+  for (const it of reachablePending) {
+    const bKey = `${it.sourceCanonical}|${it.patternKey}|${it.rel.toLowerCase().trim()}|${it.isGhost ? '1' : '0'}`;
+    const arr = bundleGroups.get(bKey) || [];
+    arr.push(it);
+    bundleGroups.set(bKey, arr);
   }
 
-  let promoted = true;
-  while (promoted) {
-    promoted = false;
-    const reachable = computeReachableFromRoot();
-    for (const item of pending) {
-      if (!reachable.has(item.sourceId)) {
-        item.sourceId = rootId;
-        addToBucket(item, item.patternKey);
-        promoted = true;
-        break;
-      }
-    }
-  }
-
-  const hopItems = pending.filter(p => p.sourceId !== rootId);
-
-  // Deterministic canonical order PT-01..PT-09, OTHER
-  const populatedPatterns = PATTERN_GROUP_ORDER.filter(pk => patternBuckets.has(pk));
-  const sectorList: CompassDir[] =
-    populatedPatterns.length <= 6
-      ? SECTOR_CONFIGS[populatedPatterns.length] || []
-      : [...SECTOR_CONFIGS[6], ...OVERFLOW_SECTORS.slice(0, populatedPatterns.length - 6)];
-
-  const patternSector = new Map<PatternGroupKey, CompassDir>();
-  populatedPatterns.forEach((pk, i) => {
-    patternSector.set(pk, sectorList[i] || 'E');
+  // Assign monotonic stagger distances to hub trunks so adjacent bundles turn cleanly at distinct radii
+  const hubBundleKeys = Array.from(bundleGroups.keys())
+    .filter(k => k.startsWith(`${rootCanon.key}|`))
+    .sort((a, b) => {
+      const midAngle = (k: string) => {
+        const items = bundleGroups.get(k)!;
+        const angs = items.map(it => stationAnglesDeg.get(it.targetCanonical) ?? 0);
+        return angs.reduce((s, v) => s + v, 0) / Math.max(angs.length, 1);
+      };
+      return midAngle(a) - midAngle(b);
+    });
+  const hubStagger = new Map<string, number>();
+  hubBundleKeys.forEach((bk, idx) => {
+    hubStagger.set(bk, 0.44 * r1 + (idx % 3) * 20);
   });
 
-  const zoneMembers = new Map<PatternGroupKey, Point[]>();
-  const dx = Math.sqrt(3) * gridR;
-  const wedgeHalfDeg: number | undefined =
-    populatedPatterns.length <= 1
-      ? undefined
-      : populatedPatterns.length === 2
-        ? 65
-        : populatedPatterns.length === 3
-          ? 40
-          : populatedPatterns.length === 4
-            ? 28
-            : populatedPatterns.length <= 6
-              ? 19
-              : 14;
-
-  const interZoneMinDist = 2.4 * dx;
-  const intraZoneMinDist = 1.45 * dx;
-
-  function minSameSectorProjection(dir: CompassDir, ownerPatternKey: PatternGroupKey): number {
-    const rayRad = (DIR_BEARING_DEG[dir] * Math.PI) / 180;
-    const ux = Math.cos(rayRad);
-    const uy = Math.sin(rayRad);
-    let minProj = Number.NEGATIVE_INFINITY;
-    for (const [k, pts] of zoneMembers.entries()) {
-      if (k === ownerPatternKey || patternSector.get(k) !== dir) continue;
-      for (const [zx, zy] of pts) {
-        const needed = zx * ux + zy * uy + interZoneMinDist;
-        if (needed > minProj) minProj = needed;
-      }
-    }
-    return minProj;
+  // Also ensure bidirectional/parallel source<->target pairs keep distinct lane offsets
+  const pairGroups = new Map<string, PendingItem[]>();
+  for (const it of reachablePending) {
+    const [a, b] = [it.sourceCanonical, it.targetCanonical].sort();
+    const pk = `${a}<->${b}`;
+    const arr = pairGroups.get(pk) || [];
+    arr.push(it);
+    pairGroups.set(pk, arr);
   }
-
-  function reserveCell(
-    startCol: number,
-    startRow: number,
-    dir: CompassDir,
-    preferredRadius: number,
-    ownerPatternKey: PatternGroupKey,
-    enforceWedgeHalfDeg?: number
-  ): [number, number] {
-    const perp = perpCompassStep(dir);
-    const rayBearing = DIR_BEARING_DEG[dir];
-    const rayRad = (rayBearing * Math.PI) / 180;
-    const ux = Math.cos(rayRad);
-    const uy = Math.sin(rayRad);
-    const minSameDirProj = minSameSectorProjection(dir, ownerPatternKey);
-
-    const cellKey = (c: number, r: number): string =>
-      `${Math.round(c * 10)},${Math.round(r * 10)}`;
-
-    const isCellValid = (
-      c: number,
-      r: number,
-      enforceWedge: boolean,
-      checkIntra: boolean
-    ): boolean => {
-      if (occupied.has(cellKey(c, r))) return false;
-      const [px, py] = hexToPx(c, r, gridR);
-      if (px * ux + py * uy < minSameDirProj) return false;
-
-      if (enforceWedge && enforceWedgeHalfDeg !== undefined) {
-        const ptBearing = (Math.atan2(py, px) * 180) / Math.PI;
-        const diff = ((ptBearing - rayBearing + 540) % 360) - 180;
-        if (Math.abs(diff) > enforceWedgeHalfDeg) return false;
-      }
-
-      for (const [k, pts] of zoneMembers.entries()) {
-        if (k === ownerPatternKey && !checkIntra) continue;
-        const minDist = k === ownerPatternKey ? intraZoneMinDist : interZoneMinDist;
-        for (const [zx, zy] of pts) {
-          if (Math.hypot(px - zx, py - zy) < minDist) {
-            return false;
-          }
-        }
-      }
-      return true;
-    };
-
-    const claim = (c: number, r: number): [number, number] => {
-      occupied.add(cellKey(c, r));
-      return [c, r];
-    };
-
-    const findAlongRay = (
-      maxRing: number,
-      enforceWedge: boolean,
-      checkIntra: boolean
-    ): [number, number] | null => {
-      for (let ring = 0; ring <= maxRing; ring++) {
-        const [fc, fr] = stepCompass(startCol, startRow, dir, preferredRadius + ring);
-        if (isCellValid(fc, fr, enforceWedge, checkIntra)) {
-          return claim(fc, fr);
-        }
-      }
-      return null;
-    };
-
-    for (let ring = 0; ring <= 35; ring++) {
-      const dist = preferredRadius + ring;
-      const [baseC, baseR] = stepCompass(startCol, startRow, dir, dist);
-      const maxLat = Math.min(10, Math.floor(dist * 0.4) + 2);
-      const lateralSteps: number[] = [0];
-      for (let s = 1; s <= maxLat; s++) {
-        lateralSteps.push(s, -s);
-      }
-      for (const lat of lateralSteps) {
-        const [c, r] = lat === 0 ? [baseC, baseR] : stepCompass(baseC, baseR, perp, lat);
-        if (isCellValid(c, r, true, true)) {
-          return claim(c, r);
-        }
-      }
-    }
-
-    // Fallback pass 1: relax intra-zone spacing while enforcing inter-zone clearance + wedge cone
-    const pass1 = findAlongRay(55, true, false);
-    if (pass1) return pass1;
-
-    // Fallback pass 2: relax wedge cone while still strictly enforcing inter-zone clearance
-    const pass2 = findAlongRay(65, false, false);
-    if (pass2) return pass2;
-
-    // Last resort: pick first unoccupied cell outward along dir
-    for (let extra = 0; extra <= 80; extra++) {
-      const [fc, fr] = stepCompass(startCol, startRow, dir, preferredRadius + extra);
-      if (!occupied.has(cellKey(fc, fr))) {
-        return claim(fc, fr);
-      }
-    }
-    const [fc, fr] = stepCompass(startCol, startRow, dir, preferredRadius + 81);
-    return claim(fc, fr);
-  }
-
-  // 6 & 7. Place direct target nodes and multi-hop anchor chains in two waves:
-  // primary sectors (patIdx < 6) + their multi-hop chains first, then overflow sectors (patIdx >= 6) + theirs,
-  // so inner-sector multi-hop chains never have to jump over outer overflow zones.
-  const depthMap = new Map<string, number>([[rootId, 0]]);
-  const placedHopIds = new Set<string>();
-
-  function placeDirectPattern(pk: PatternGroupKey, patIdx: number): void {
-    const items = patternBuckets.get(pk) || [];
-    const dir = patternSector.get(pk) || 'E';
-    const stepPx = dir === 'N' || dir === 'S' ? 3 * gridR : dx;
-    const minProj = minSameSectorProjection(dir, pk);
-    let baseDist = patIdx >= 6 ? (dir === 'N' || dir === 'S' ? 5 : 9) : 4;
-    if (Number.isFinite(minProj)) {
-      baseDist = Math.max(baseDist, Math.ceil(minProj / stepPx));
-    }
-    const pts: Point[] = [];
-    zoneMembers.set(pk, pts);
-
-    const uniqueTargets: PendingItem[] = [];
-    const seenTgt = new Set<string>();
-    for (const it of items) {
-      if (!seenTgt.has(it.targetId)) {
-        seenTgt.add(it.targetId);
-        uniqueTargets.push(it);
-      }
-    }
-
-    uniqueTargets.forEach((it, idx) => {
-      if (nodeMap.has(it.targetId)) {
-        return;
-      }
-      const stepDist = baseDist + Math.floor(idx / 3) * 2;
-      const [col, row] = reserveCell(0, 0, dir, stepDist, pk, wedgeHalfDeg);
-      const [x, y] = hexToPx(col, row, gridR);
-      const { offset, anchor } = compassLabelOffset(dir, HEX_GRID_TOKENS.node_r);
-      const prov = options.provenanceHistory?.find(
-        p => p.targetUri === it.targetId || p.rel.toLowerCase() === it.rel.toLowerCase()
-      );
-
-      const node: HexStationNode = {
-        id: it.targetId,
-        label: it.isGhost ? `Missing: rel="${it.rel}"` : formatUriLabel(it.targetId),
-        fullUri: it.isGhost ? `Missing relation rel="${it.rel}"` : it.targetId,
-        col,
-        row,
-        x,
-        y,
-        stationType: inferStationType(it.rel, it.targetId, false),
-        style: it.isGhost ? 'missing' : it.style === 'deprecated' ? 'deprecated' : 'normal',
-        familyKey: it.familyKey,
-        patternKey: pk,
-        preferredDir: dir,
-        isGhost: it.isGhost,
-        rel: it.rel,
-        badge: it.isGhost ? '?' : undefined,
-        source: it.sourceKind,
-        provenance: prov?.source,
-        labelOffset: offset,
-        labelAnchor: anchor
-      };
-      nodes.push(node);
-      nodeMap.set(node.id, node);
-      depthMap.set(node.id, 1);
-      pts.push([x, y]);
+  const pairSlotMap = new Map<string, number>();
+  for (const grp of pairGroups.values()) {
+    if (grp.length <= 1) continue;
+    const slots = slotOffsets(grp.length);
+    grp.forEach((it, idx) => {
+      const sign = it.sourceCanonical <= it.targetCanonical ? 1 : -1;
+      pairSlotMap.set(it.id, (slots[idx] ?? 0) * sign * HEX_GRID_TOKENS.lane_step);
     });
   }
 
-  function placeMultiHopChains(): void {
-    let progress = true;
-    let pass = 0;
-    while (progress && pass < 3) {
-      progress = false;
-      pass++;
-      for (const it of hopItems) {
-        if (placedHopIds.has(it.id)) continue;
-        const parent = nodeMap.get(it.sourceId);
-        if (!parent) continue;
-        const parentDepth = depthMap.get(parent.id) ?? 1;
-        if (parentDepth >= 3) continue;
+  const edges: HexTransitEdge[] = [];
+  const edgeBundles: HexEdgeBundleLabel[] = [];
+  let bypassLaneIdx = 0;
 
-        placedHopIds.add(it.id);
-        progress = true;
+  for (const [bKey, group] of bundleGroups.entries()) {
+    group.sort(
+      (a, b) => (stationAnglesDeg.get(a.targetCanonical) ?? 0) - (stationAnglesDeg.get(b.targetCanonical) ?? 0)
+    );
+    const first = group[0];
+    const srcNode = nodeByCanonical.get(first.sourceCanonical)!;
+    const angs = group.map(it => stationAnglesDeg.get(it.targetCanonical) ?? 0);
+    const meanAng = angs.reduce((s, v) => s + v, 0) / Math.max(angs.length, 1);
+    const trunkDeg = snapMetroBearing(meanAng);
+    const branchDist = hubStagger.get(bKey) ?? Math.max(75, Math.min(130, r1 * 0.45));
+    const slots = slotOffsets(group.length);
 
-        if (!nodeMap.has(it.targetId)) {
-          const zoneKey = parent.patternKey === 'hub' ? it.patternKey : parent.patternKey;
-          const dir = patternSector.get(zoneKey) || patternSector.get(it.patternKey) || 'E';
-          const [col, row] = reserveCell(parent.col, parent.row, dir, 3, zoneKey, wedgeHalfDeg);
-          const [x, y] = hexToPx(col, row, gridR);
-          const { offset, anchor } = compassLabelOffset(dir, HEX_GRID_TOKENS.node_r);
-          const prov = options.provenanceHistory?.find(
-            p => p.targetUri === it.targetId || p.rel.toLowerCase() === it.rel.toLowerCase()
+    let pillTrunkMid: Point = [0, 0];
+    let pillTrunkDir: Point = [1, 0];
+    const bundleEdgeIds: string[] = [];
+
+    group.forEach((it, idx) => {
+      const tgtNode = nodeByCanonical.get(it.targetCanonical)!;
+      const srcR = srcNode.style === 'hub' ? HEX_GRID_TOKENS.hub_outer_r : HEX_GRID_TOKENS.node_r;
+      const tgtR = tgtNode.style === 'hub' ? HEX_GRID_TOKENS.hub_outer_r : HEX_GRID_TOKENS.node_r;
+      const bundleOffset = (slots[idx] ?? 0) * HEX_GRID_TOKENS.lane_step;
+      const laneOffset = pairSlotMap.has(it.id) ? pairSlotMap.get(it.id)! : bundleOffset;
+
+      // Cross-sector edges or chords near origin take a concentric hex bypass corridor
+      const crossesSectors =
+        srcNode.isSeed
+          ? tgtNode.patternKey !== it.patternKey
+          : tgtNode.isSeed
+            ? false
+            : srcNode.patternKey !== tgtNode.patternKey ||
+              Math.abs(((srcNode.preferredAngleDeg - tgtNode.preferredAngleDeg + 540) % 360) - 180) > 65;
+
+      const routed = crossesSectors
+        ? routeHexBypassPath(
+            [srcNode.x, srcNode.y],
+            [tgtNode.x, tgtNode.y],
+            0.66 * r1,
+            laneOffset + (bypassLaneIdx++ % 3) * 10,
+            srcR,
+            tgtR,
+            HEX_GRID_TOKENS.fillet_r
+          )
+        : routeTrunkBranchPath(
+            [srcNode.x, srcNode.y],
+            [tgtNode.x, tgtNode.y],
+            srcNode.isSeed ? trunkDeg : snapMetroBearing((Math.atan2(tgtNode.y - srcNode.y, tgtNode.x - srcNode.x) * 180) / Math.PI),
+            branchDist,
+            laneOffset,
+            srcR,
+            tgtR,
+            HEX_GRID_TOKENS.fillet_r
           );
 
-          const hopNode: HexStationNode = {
-            id: it.targetId,
-            label: formatUriLabel(it.targetId),
-            fullUri: it.targetId,
-            col,
-            row,
-            x,
-            y,
-            stationType: inferStationType(it.rel, it.targetId, false),
-            style: it.style === 'deprecated' ? 'deprecated' : 'normal',
-            familyKey: it.familyKey,
-            patternKey: zoneKey,
-            preferredDir: dir,
-            rel: it.rel,
-            source: it.sourceKind,
-            provenance: prov?.source,
-            labelOffset: offset,
-            labelAnchor: anchor
-          };
-          nodes.push(hopNode);
-          nodeMap.set(hopNode.id, hopNode);
-          depthMap.set(hopNode.id, parentDepth + 1);
-
-          const bucketPts = zoneMembers.get(zoneKey) || [];
-          bucketPts.push([x, y]);
-          zoneMembers.set(zoneKey, bucketPts);
-        }
+      if (idx === Math.floor(group.length / 2)) {
+        pillTrunkMid = routed.trunkMid;
+        pillTrunkDir = routed.trunkDir;
       }
-    }
-  }
-
-  populatedPatterns.slice(0, 6).forEach((pk, patIdx) => placeDirectPattern(pk, patIdx));
-  placeMultiHopChains();
-  populatedPatterns.slice(6).forEach((pk, offset) => placeDirectPattern(pk, 6 + offset));
-  placeMultiHopChains();
-
-  // 8. Route edges & bundle parallel corridors
-  const pairGroups = new Map<string, PendingItem[]>();
-  for (const it of pending) {
-    if (!nodeMap.has(it.sourceId) || !nodeMap.has(it.targetId)) continue;
-    const [a, b] = [it.sourceId, it.targetId].sort();
-    const key = `${a}<->${b}`;
-    const arr = pairGroups.get(key) || [];
-    arr.push(it);
-    pairGroups.set(key, arr);
-  }
-
-  const edges: HexTransitEdge[] = [];
-  pairGroups.forEach(group => {
-    const slots = slotOffsets(group.length);
-    group.forEach((it, idx) => {
-      const src = nodeMap.get(it.sourceId)!;
-      const tgt = nodeMap.get(it.targetId)!;
-      const laneMult = slots[idx] ?? 0;
-      const orientedMult = it.sourceId <= it.targetId ? laneMult : -laneMult;
-      const laneOffset = orientedMult * HEX_GRID_TOKENS.lane_step;
-      const srcR = src.style === 'hub' ? HEX_GRID_TOKENS.hub_outer_r : HEX_GRID_TOKENS.node_r;
-      const tgtR = tgt.style === 'hub' ? HEX_GRID_TOKENS.hub_outer_r : HEX_GRID_TOKENS.node_r;
-
-      const rawPts: Point[] = [[src.x, src.y], [tgt.x, tgt.y]];
-      const shifted = offsetPolyline(rawPts, laneOffset);
-      const trimmed = trimPolylineToHexes(shifted, [src.x, src.y], srcR, [tgt.x, tgt.y], tgtR);
-      const { d, spans } = buildFilletedPath(trimmed, HEX_GRID_TOKENS.fillet_r);
-
-      const mainSpan = spans[0] || [trimmed[0], trimmed[trimmed.length - 1]];
-      const tPos = group.length === 1 ? 0.52 : 0.38 + (idx / Math.max(group.length - 1, 1)) * 0.28;
-      const lx = mainSpan[0][0] + tPos * (mainSpan[1][0] - mainSpan[0][0]);
-      const ly = mainSpan[0][1] + tPos * (mainSpan[1][1] - mainSpan[0][1]);
-      const sdx = mainSpan[1][0] - mainSpan[0][0];
-      const sdy = mainSpan[1][1] - mainSpan[0][1];
-      const slen = Math.hypot(sdx, sdy) || 1;
-      const nx = -sdy / slen;
-      const ny = sdx / slen;
-      const perpSign = laneOffset !== 0 ? Math.sign(laneOffset) : (idx % 2 === 0 ? -1 : 1);
 
       const relDisplay = it.rel.startsWith('http') ? formatUriLabel(it.rel) : it.rel;
+      const singleLabelText = `rel=${relDisplay}`;
+      bundleEdgeIds.push(it.id);
+
       edges.push({
         id: it.id,
-        source: it.sourceId,
-        target: it.targetId,
+        source: srcNode.id,
+        target: tgtNode.id,
         rel: it.rel,
         familyKey: it.familyKey,
         patternKey: it.patternKey,
         style: it.style,
         dashed: it.style === 'inferred' || it.style === 'deprecated',
         laneOffset,
-        perpSign,
-        pathD: d,
-        spans,
-        dockPoint: trimmed[trimmed.length - 1],
-        labelText: `rel=${relDisplay}`,
-        labelPos: [lx + nx * 13 * perpSign, ly + ny * 13 * perpSign],
-        labelAngle: uprightAngle(sdx, sdy),
+        perpSign: laneOffset !== 0 ? Math.sign(laneOffset) : 1,
+        pathD: routed.d,
+        spans: routed.spans,
+        dockPoint: routed.dockPoint,
+        labelText: singleLabelText,
+        labelPos: [...routed.trunkMid],
+        labelAngle: 0,
+        bundleId: `bundle-${bKey}`,
         linkType: it.linkType,
         profile: it.profile,
         sourceKind: it.sourceKind
       });
     });
-  });
 
-  // 9. Compute L0 Monochrome Honeycomb Zones for populated RT-Patterns
+    const relDisplay = first.rel.startsWith('http') ? formatUriLabel(first.rel) : first.rel;
+    const bundleText = group.length > 1 ? `rel=${relDisplay} ×${group.length}` : `rel=${relDisplay}`;
+    const pillDims = measureBundlePillSize(bundleText);
+
+    edgeBundles.push({
+      id: `bundle-${bKey}`,
+      source: srcNode.id,
+      patternKey: first.patternKey,
+      rel: first.rel,
+      count: group.length,
+      style: first.style,
+      isGhost: first.isGhost,
+      edgeIds: bundleEdgeIds,
+      labelText: bundleText,
+      trunkMid: pillTrunkMid,
+      trunkDir: pillTrunkDir,
+      labelPos: [...pillTrunkMid],
+      pillWidth: pillDims.width,
+      pillHeight: pillDims.height
+    });
+  }
+
+  // 10. Compute L0 Honeycomb Zones & two-part horizontal RT-Pxx header dims
   const zones: HexZone[] = [];
   zoneMembers.forEach((pts, pk) => {
     if (pts.length === 0) return;
     const { points, edgeMap } = computeHexHullZone(pts, gridR, 0.85);
-    const dir = patternSector.get(pk) || 'E';
-    const preferredEdge: HexNormalDir = dir === 'N' ? 'NE' : dir === 'S' ? 'SE' : dir;
-    const edge = edgeMap[preferredEdge] || edgeMap.NE || edgeMap.NW || [points[0], points[1]];
-    const ex = 0.5 * (edge[0][0] + edge[1][0]);
-    const ey = 0.5 * (edge[0][1] + edge[1][1]);
-    const edx = edge[1][0] - edge[0][0];
-    const edy = edge[1][1] - edge[0][1];
+    const sectorMidDeg = sectorSpans.get(pk)?.midDeg ?? 0;
+    const dir = angleDegToCompass(sectorMidDeg);
     const pDef = PATTERN_GROUPS[pk];
+    const headerDims = measureZoneHeaderSize(pDef.rtCode, pDef.headerLabel);
+    const centroidPt: Point = [
+      points.reduce((s, p) => s + p[0], 0) / Math.max(points.length, 1),
+      points.reduce((s, p) => s + p[1], 0) / Math.max(points.length, 1)
+    ];
 
     zones.push({
       id: `zone-${pk}`,
       familyKey: pDef.accentFamily,
       patternKey: pk,
+      rtCode: pDef.rtCode,
+      headerLabel: pDef.headerLabel,
       label: pDef.shortLabel,
       points,
       shade: 0,
       preferredDir: dir,
+      sectorMidDeg,
       edgeMap,
-      labelPos: [ex, ey - 14],
-      labelAngle: uprightAngle(edx, edy),
-      labelAnchor: 'middle'
+      labelPos: [centroidPt[0], centroidPt[1] - 28],
+      labelAngle: 0,
+      labelAnchor: 'middle',
+      headerWidth: headerDims.width,
+      headerHeight: headerDims.height
     });
   });
 
-  // 10. Resolve non-overlapping labels across nodes, edges, and zones
-  const { labelBoxes } = resolveNonOverlappingLabels(nodes, edges, zones);
+  // 11. Resolve collision-free horizontal bundle pills, 2-line station labels, and RT-Pxx headers
+  const { labelBoxes } = resolveNonOverlappingLabels(nodes, edgeBundles, zones);
 
-  // 11. Summarize active RT-Patterns (and retain family summaries)
+  // Sync bundle labelPos back onto member edges for compatibility callers
+  const bundleById = new Map(edgeBundles.map(b => [b.id, b]));
+  for (const edge of edges) {
+    const b = bundleById.get(edge.bundleId);
+    if (b) {
+      edge.labelPos = [...b.labelPos];
+      edge.labelAngle = 0;
+    }
+  }
+
+  // 12. Summaries
   const summaryPatternKeys = PATTERN_GROUP_ORDER.filter(
     pk => populatedPatterns.includes(pk) || edges.some(e => e.patternKey === pk)
   );
@@ -807,71 +1062,57 @@ export function buildHexTopologyLayout(
       patternKey: pk,
       rtCode: def.rtCode,
       label: def.label,
+      headerLabel: def.headerLabel,
       accentFamily: def.accentFamily,
       count: patEdges.length - missingCount,
       missingCount
     };
   });
 
-  const famKeys: LinkFamilyKey[] = [];
-  for (const e of edges) {
-    if (!famKeys.includes(e.familyKey)) famKeys.push(e.familyKey);
-  }
-  const activeFamilies: HexFamilySummary[] = famKeys.map(fk => {
+  const activeFamilies: HexFamilySummary[] = [];
+  (Object.keys(LINK_FAMILIES) as LinkFamilyKey[]).forEach(fk => {
     const famEdges = edges.filter(e => e.familyKey === fk);
+    if (famEdges.length === 0) return;
     const missingCount = famEdges.filter(e => e.style === 'inferred').length;
-    return {
+    activeFamilies.push({
       familyKey: fk,
       label: LINK_FAMILIES[fk].label,
       count: famEdges.length - missingCount,
       missingCount
-    };
+    });
   });
 
-  // 12. Compute label-aware bounding box across nodes, zone vertices, and placed label OBBs
-  let minX = -80;
-  let minY = -80;
-  let maxX = 80;
-  let maxY = 80;
-
-  for (const n of nodes) {
-    const r = n.style === 'hub' ? HEX_GRID_TOKENS.hub_outer_r : HEX_GRID_TOKENS.node_r;
-    minX = Math.min(minX, n.x - r - 24);
-    maxX = Math.max(maxX, n.x + r + 24);
-    minY = Math.min(minY, n.y - r - 24);
-    maxY = Math.max(maxY, n.y + r + 24);
-  }
-  for (const z of zones) {
-    for (const [zx, zy] of z.points) {
-      minX = Math.min(minX, zx - 24);
-      maxX = Math.max(maxX, zx + 24);
-      minY = Math.min(minY, zy - 24);
-      maxY = Math.max(maxY, zy + 24);
-    }
-  }
-  for (const { box } of labelBoxes) {
-    for (const [cx, cy] of obbCorners(box)) {
-      minX = Math.min(minX, cx - 24);
-      maxX = Math.max(maxX, cx + 24);
-      minY = Math.min(minY, cy - 24);
-      maxY = Math.max(maxY, cy + 24);
-    }
-  }
+  // 13. Bounds enclosing all hexes, zones, concentric rings, and resolved SAT OBBs
+  let minX = -r1;
+  let maxX = r1;
+  let minY = -r1;
+  let maxY = r1;
+  const expand = (x: number, y: number, pad: number) => {
+    if (x - pad < minX) minX = x - pad;
+    if (x + pad > maxX) maxX = x + pad;
+    if (y - pad < minY) minY = y - pad;
+    if (y + pad > maxY) maxY = y + pad;
+  };
+  for (const n of nodes) expand(n.x, n.y, n.style === 'hub' ? HEX_GRID_TOKENS.hub_outer_r + 12 : HEX_GRID_TOKENS.node_r + 12);
+  for (const z of zones) for (const [zx, zy] of z.points) expand(zx, zy, 12);
+  for (const lb of labelBoxes) for (const [cx, cy] of obbCorners(lb.box)) expand(cx, cy, 12);
 
   return {
-    seedUri: rootId,
+    seedUri: rootRaw,
     nodes,
     edges,
+    edgeBundles,
     zones,
+    hopRings,
     activePatterns,
     activeFamilies,
     labelBoxes,
     nonRtCount,
     bounds: {
-      minX: Math.round(minX),
-      minY: Math.round(minY),
-      width: Math.round(maxX - minX),
-      height: Math.round(maxY - minY)
+      minX: Math.floor(minX - 28),
+      minY: Math.floor(minY - 28),
+      width: Math.ceil(maxX - minX + 56),
+      height: Math.ceil(maxY - minY + 56)
     }
   };
 }

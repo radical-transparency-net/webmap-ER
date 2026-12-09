@@ -338,4 +338,53 @@ describe('Hex-Lace Dynamic Topology Layout', () => {
     expect(e3.patternKey).toBe('PT-04');
     expect(layout.zones.map(z => z.patternKey)).toEqual(['PT-01']);
   });
+
+  it('deduplicates http/https and trailing-slash target URIs onto one station with merged incomingRels and smart labels', () => {
+    const links: DiscoveredLink[] = [
+      { target: 'http://vliz.be:80/arms-mbon.provenance.linkset.json/', rel: 'linkset', source: 'link-header' },
+      { target: 'https://VLIZ.BE/arms-mbon.provenance.linkset.json', rel: 'describedby', source: 'linkset' },
+      { target: 'https://marineinfo.org/id/dataset/578', rel: 'cite-as', source: 'link-header' },
+      { target: 'https://other.org/catalog', rel: 'item', source: 'link-header' },
+      { target: 'https://marineinfo.org/catalog', rel: 'collection', source: 'link-header' }
+    ];
+    const layout = buildHexTopologyLayout('https://vliz.be/id/arms-mbon', links, { showMissingLinks: false });
+
+    const provNodes = layout.nodes.filter(n => n.fullUri.includes('arms-mbon.provenance.linkset.json'));
+    expect(provNodes).toHaveLength(1);
+    expect(provNodes[0].id).toBe('https://VLIZ.BE/arms-mbon.provenance.linkset.json');
+    expect(provNodes[0].allTargetUris).toHaveLength(2);
+    expect(provNodes[0].incomingRels).toEqual(['describedby', 'linkset']);
+    expect(provNodes[0].labelLines.join('')).toBe('·provenance.linkset.json');
+
+    const numNode = layout.nodes.find(n => n.fullUri.includes('578'));
+    expect(numNode?.labelLines).toEqual(['dataset: 578']);
+
+    const catNodes = layout.nodes.filter(n => n.fullUri.endsWith('/catalog'));
+    expect(catNodes).toHaveLength(2);
+    expect(catNodes.every(n => n.labelLines.length === 2)).toBe(true);
+  });
+
+  it('places stations on strictly increasing concentric hexagonal hop rings and bundles sibling rels into single horizontal pills', () => {
+    const links: DiscoveredLink[] = [
+      { target: 'https://example.org/alt-1', rel: 'alternate', source: 'link-header' },
+      { target: 'https://example.org/alt-2', rel: 'alternate', source: 'link-header' },
+      { target: 'https://example.org/alt-3', rel: 'alternate', source: 'link-header' },
+      { target: 'https://example.org/hop2', rel: 'http://schema.org/hasPart', anchor: 'https://example.org/alt-1', source: 'linkset' },
+      { target: 'https://example.org/hop3', rel: 'http://schema.org/hasPart', anchor: 'https://example.org/hop2', source: 'linkset' }
+    ];
+    const layout = buildHexTopologyLayout('https://example.org/ds', links, { showMissingLinks: false });
+
+    const r1Nodes = layout.nodes.filter(n => n.hopDepth === 1);
+    const r2Nodes = layout.nodes.filter(n => n.hopDepth === 2);
+    const r3Nodes = layout.nodes.filter(n => n.hopDepth === 3);
+    const dist = (n: typeof r1Nodes[number]) => Math.hypot(n.x, n.y);
+
+    expect(Math.max(...r1Nodes.map(dist))).toBeLessThan(Math.min(...r2Nodes.map(dist)));
+    expect(Math.max(...r2Nodes.map(dist))).toBeLessThan(Math.min(...r3Nodes.map(dist)));
+
+    const altBundle = layout.edgeBundles.find(b => b.rel === 'alternate');
+    expect(altBundle).toBeDefined();
+    expect(altBundle?.count).toBe(3);
+    expect(altBundle?.labelText).toBe('rel=alternate ×3');
+  });
 });

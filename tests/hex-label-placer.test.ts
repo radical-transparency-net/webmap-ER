@@ -1005,4 +1005,56 @@ describe('Hex-Lace Zero-Overlap Invariant Across Real Scenarios', () => {
     assertLayoutZeroOverlaps(layout);
     assertLayoutZonesDisjoint(layout.zones);
   });
+
+  it('renders an arms-mbon 32-link topology with zero SAT overlaps, disjoint L0 zones, zero hub-slicing chords, and no mid-word ellipsis', () => {
+    const seed = 'https://vliz.be/id/arms-mbon';
+    const links: DiscoveredLink[] = [
+      { target: 'https://w3id.org/ro/crate/1.1', rel: 'profile', source: 'link-header' },
+      { target: 'https://w3id.org/rt/PT-07', rel: 'profile', source: 'link-header' },
+      { target: 'https://vliz.be/arms-mbon.jsonld', rel: 'alternate', source: 'link-header' },
+      { target: 'https://vliz.be/arms-mbon.rdf', rel: 'alternate', source: 'link-header' },
+      { target: 'https://vliz.be/arms-mbon.ttl', rel: 'alternate', source: 'link-header' },
+      { target: 'https://vliz.be/arms-mbon.xml', rel: 'alternate', source: 'link-header' },
+      { target: 'https://marineinfo.org/id/dataset/578', rel: 'cite-as', source: 'link-header' },
+      { target: 'https://doi.org/10.14284/578', rel: 'cite-as', source: 'link-header' },
+      { target: 'https://marineinfo.org/imis/38476', rel: 'cite-as', source: 'link-header' },
+      { target: 'https://vliz.be/arms-mbon.provenance.linkset.json', rel: 'linkset', source: 'link-header' },
+      { target: 'https://vliz.be/arms-mbon.conneg.linkset.json', rel: 'linkset', source: 'link-header' },
+      // Intentional http/trailing-slash duplicate reaching an already-placed resource via another rel
+      { target: 'http://vliz.be/arms-mbon.jsonld/', rel: 'describedby', source: 'linkset' },
+      { target: 'https://vliz.be/marine-genomic-dataset-profile', rel: 'describedby', source: 'link-header' },
+      { target: 'https://vliz.be/catalog', rel: 'item', source: 'link-header' },
+      { target: 'https://marineinfo.org/catalog', rel: 'collection', source: 'link-header' },
+      { target: 'https://vliz.be/api/openapi.json', rel: 'service-desc', source: 'link-header' },
+      { target: 'https://vliz.be/sitemap.xml', rel: 'sitemap', source: 'sitemap-xml' },
+      { target: 'https://vliz.be/v2/arms-mbon', rel: 'latest-version', source: 'link-header' },
+      // Hop 2 & Hop 3 children
+      { target: 'https://vliz.be/crate-part-a', rel: 'http://schema.org/hasPart', anchor: 'https://w3id.org/ro/crate/1.1', source: 'linkset' },
+      { target: 'https://vliz.be/crate-part-b', rel: 'http://schema.org/hasPart', anchor: 'https://w3id.org/ro/crate/1.1', source: 'linkset' },
+      { target: 'https://vliz.be/crate-leaf', rel: 'http://schema.org/hasPart', anchor: 'https://vliz.be/crate-part-a', source: 'linkset' },
+      // Cross-sector link between Hop 1 stations
+      { target: 'http://vliz.be/arms-mbon.rdf/', rel: 'describes', anchor: 'https://vliz.be/arms-mbon.provenance.linkset.json', source: 'linkset' }
+    ];
+
+    const report = evaluateHealthAndGaps(seed, links);
+    const layout = buildHexTopologyLayout(seed, links, {
+      showMissingLinks: true,
+      report,
+      deducedPatternId: 'PT-01'
+    });
+
+    assertLayoutZeroOverlaps(layout);
+    assertLayoutZonesDisjoint(layout.zones);
+
+    // No truncated '...' on provenance/conneg linksets
+    const prov = layout.nodes.find(n => n.fullUri.includes('provenance.linkset.json'));
+    const conneg = layout.nodes.find(n => n.fullUri.includes('conneg.linkset.json'));
+    expect(prov?.labelLines.join('')).toBe('·provenance.linkset.json');
+    expect(conneg?.labelLines.join('')).toBe('·conneg.linkset.json');
+    expect(prov?.labelLines.join('')).not.toContain('…');
+
+    // Bundle pills collapse repeated rel=alternate & rel=cite-as
+    expect(layout.edgeBundles.find(b => b.rel === 'alternate')?.labelText).toBe('rel=alternate ×4');
+    expect(layout.edgeBundles.find(b => b.rel === 'cite-as')?.labelText).toBe('rel=cite-as ×3');
+  });
 });
