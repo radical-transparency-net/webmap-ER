@@ -489,3 +489,274 @@ export function measureLabelObb(
     angleDeg
   };
 }
+
+export const ALLOWED_METRO_BEARINGS_DEG: readonly number[] = [
+  0, 30, 45, 60, 90, 120, 135, 150, 180, -150, -135, -120, -90, -60, -45, -30
+];
+
+/** Wrap any angle in degrees into `(-180, 180]`. */
+function wrapDeg(deg: number): number {
+  let d = ((deg + 180) % 360 + 360) % 360 - 180;
+  if (d <= -180) d += 360;
+  return d;
+}
+
+/** Shortest signed angular delta `b - a` in `[-180, 180]`. */
+function angularDeltaDeg(a: number, b: number): number {
+  return wrapDeg(b - a);
+}
+
+/**
+ * Project polar angle `angleRad` onto the perimeter of a pointy-top regular hexagon
+ * of circumradius `hexRadius` centered at `(0, 0)`.
+ * Vertices sit at `30° + 60°*k`, and flat edge normals sit at `0°, ±60°, ±120°, 180°`.
+ */
+export function hexRingPoint(angleRad: number, hexRadius: number): Point {
+  const cos30 = Math.sqrt(3) * 0.5;
+  const twoPi = Math.PI * 2;
+  const deg = (((angleRad * 180) / Math.PI) % 360 + 360) % 360;
+  const facetIdx = Math.floor(((deg + 30) % 360) / 60);
+  const normalDeg = facetIdx * 60;
+  const normalRad = (normalDeg * Math.PI) / 180;
+  const relRad = (((angleRad - normalRad) % twoPi) + twoPi) % twoPi;
+  const signedRel = relRad > Math.PI ? relRad - twoPi : relRad;
+  const radial = (hexRadius * cos30) / Math.max(0.5, Math.cos(signedRel));
+  return [radial * Math.cos(angleRad), radial * Math.sin(angleRad)];
+}
+
+/** Return the 6 corner vertices of a concentric pointy-top hexagon ring centered at `(0, 0)`. */
+export function pointyHexRingVertices(hexRadius: number): Point[] {
+  return pointyHexVertices(0, 0, hexRadius);
+}
+
+/**
+ * Snap an arbitrary bearing in degrees to the nearest 60-deg hex-lace bearing
+ * (`0, ±30, ±60, ±90, ±120, ±150, 180`) or optional 45-deg skewed-X diagonal (`±45, ±135`).
+ */
+export function snapMetroBearing(angleDeg: number): number {
+  const target = wrapDeg(angleDeg);
+  let best = ALLOWED_METRO_BEARINGS_DEG[0];
+  let bestDiff = Number.POSITIVE_INFINITY;
+  for (const cand of ALLOWED_METRO_BEARINGS_DEG) {
+    const diff = Math.abs(angularDeltaDeg(cand, target));
+    if (diff < bestDiff - 1e-6) {
+      bestDiff = diff;
+      best = cand;
+    }
+  }
+  return best;
+}
+
+export interface RoutedMetroTrack {
+  d: string;
+  spans: Array<[Point, Point]>;
+  dockPoint: Point;
+  trunkMid: Point;
+  trunkDir: Point;
+}
+
+/**
+ * Route an outward trunk-and-branch metro track:
+ * travels straight from `src` along snapped bearing `trunkDeg` shifted perpendicularly by `laneOffset`
+ * up to `branchDist`, bends via `buildFilletedPath` cleanly along the nearest snapped vector toward `tgt`,
+ * and trims flush to `[srcR, tgtR]`.
+ */
+export function routeTrunkBranchPath(
+  src: Point,
+  tgt: Point,
+  trunkDeg: number,
+  branchDist: number,
+  laneOffset: number,
+  srcR: number,
+  tgtR: number,
+  filletR = 16
+): RoutedMetroTrack {
+  const trunkRad = (trunkDeg * Math.PI) / 180;
+  const ux = Math.cos(trunkRad);
+  const uy = Math.sin(trunkRad);
+  const nx = -uy;
+  const ny = ux;
+
+  const directDist = Math.hypot(tgt[0] - src[0], tgt[1] - src[1]);
+  const clampedBranch = Math.min(Math.max(branchDist, srcR + 28), Math.max(srcR + 34, directDist * 0.72));
+
+  const startPt: Point = [src[0] + nx * laneOffset, src[1] + ny * laneOffset];
+  const elbow: Point = [src[0] + ux * clampedBranch + nx * laneOffset, src[1] + uy * clampedBranch + ny * laneOffset];
+
+  const remDx = tgt[0] - elbow[0];
+  const remDy = tgt[1] - elbow[1];
+  const remLen = Math.hypot(remDx, remDy);
+
+  const rawPts: Point[] = [startPt];
+  if (remLen > 12) {
+    // Only keep elbow when target lies meaningfully away from the trunk line
+    const crossPerp = Math.abs(remDx * uy - remDy * ux);
+    if (crossPerp > 6) {
+      rawPts.push(elbow);
+      // Optional intermediate snapped elbow when final approach exceeds 30 deg from trunk
+      const remDeg = (Math.atan2(remDy, remDx) * 180) / Math.PI;
+      const snappedApproach = snapMetroBearing(remDeg);
+      if (Math.abs(angularDeltaDeg(snappedApproach, remDeg)) > 9 && remLen > 56) {
+        const aRad = (snappedApproach * Math.PI) / 180;
+        const hop = remLen * 0.52;
+        rawPts.push([elbow[0] + Math.cos(aRad) * hop, elbow[1] + Math.sin(aRad) * hop]);
+      }
+    }
+  }
+  rawPts.push([tgt[0], tgt[1]]);
+
+  const trimmed = trimPolylineToHexes(rawPts, src, srcR, tgt, tgtR);
+  const { d, spans } = buildFilletedPath(trimmed, filletR);
+  const trunkSpan = spans[0] || [trimmed[0], trimmed[trimmed.length - 1]];
+  const trunkMid: Point = [
+    0.5 * (trunkSpan[0][0] + trunkSpan[1][0]),
+    0.5 * (trunkSpan[0][1] + trunkSpan[1][1])
+  ];
+
+  return {
+    d,
+    spans,
+    dockPoint: trimmed[trimmed.length - 1],
+    trunkMid,
+    trunkDir: [ux, uy]
+  };
+}
+
+/**
+ * Route a cross-sector track around `(0, 0)` along concentric pointy-top hex bypass channels
+ * so tracks to multi-pattern merged targets never slice across the central Interchange Hub.
+ */
+export function routeHexBypassPath(
+  src: Point,
+  tgt: Point,
+  bypassRadius: number,
+  laneOffset: number,
+  srcR: number,
+  tgtR: number,
+  filletR = 16
+): RoutedMetroTrack {
+  const a0 = Math.atan2(src[1], src[0]);
+  const a1 = Math.atan2(tgt[1], tgt[0]);
+  let delta = a1 - a0;
+  while (delta > Math.PI) delta -= Math.PI * 2;
+  while (delta < -Math.PI) delta += Math.PI * 2;
+
+  const channelR = Math.max(96, bypassRadius + laneOffset);
+  const steps = Math.max(2, Math.min(5, Math.ceil(Math.abs(delta) / (Math.PI / 3))));
+  const rawPts: Point[] = [[src[0], src[1]]];
+
+  // If departing from central hub (0, 0), step cleanly out along a snapped ray near target/bypass start
+  if (Math.hypot(src[0], src[1]) < 8) {
+    const exitAngle = a1 - delta * 0.65;
+    rawPts.push(hexRingPoint(exitAngle, channelR));
+    rawPts.push(hexRingPoint((exitAngle + a1) * 0.5, channelR));
+  } else {
+    for (let i = 1; i <= steps; i++) {
+      const a = a0 + (delta * i) / (steps + 1);
+      rawPts.push(hexRingPoint(a, channelR));
+    }
+  }
+  rawPts.push([tgt[0], tgt[1]]);
+
+  const trimmed = trimPolylineToHexes(rawPts, src, srcR, tgt, tgtR);
+  const { d, spans } = buildFilletedPath(trimmed, filletR);
+  const midSpan = spans[Math.floor(spans.length / 2)] || [trimmed[0], trimmed[trimmed.length - 1]];
+  const sdx = midSpan[1][0] - midSpan[0][0];
+  const sdy = midSpan[1][1] - midSpan[0][1];
+  const slen = Math.hypot(sdx, sdy) || 1;
+
+  return {
+    d,
+    spans,
+    dockPoint: trimmed[trimmed.length - 1],
+    trunkMid: [0.5 * (midSpan[0][0] + midSpan[1][0]), 0.5 * (midSpan[0][1] + midSpan[1][1])],
+    trunkDir: [sdx / slen, sdy / slen]
+  };
+}
+
+/** Measure a horizontal pill badge centered at `(cx, cy)`. */
+export function measurePillObb(
+  text: string,
+  cx: number,
+  cy: number,
+  fontSize = 10,
+  height = 19,
+  padX = 18
+): OrientedBox {
+  const width = Math.max(36, text.length * fontSize * 0.64 + padX);
+  return {
+    cx,
+    cy,
+    halfW: width * 0.5,
+    halfH: height * 0.5,
+    angleDeg: 0
+  };
+}
+
+/** Measure a horizontal 1- or 2-line SVG text block centered or anchored horizontally at `(x, y)`. */
+export function measureMultiLineObb(
+  lines: string[],
+  x: number,
+  y: number,
+  anchor: 'start' | 'middle' | 'end',
+  fontSize = 11,
+  lineHeight = 14
+): OrientedBox {
+  const cleanLines = lines.length > 0 ? lines : [''];
+  const maxLen = Math.max(...cleanLines.map(l => l.length), 1);
+  const width = Math.max(18, maxLen * fontSize * 0.64 + 10);
+  const height = fontSize + Math.max(0, cleanLines.length - 1) * lineHeight + 8;
+  const halfW = width * 0.5;
+  const halfH = height * 0.5;
+  const shiftX = anchor === 'start' ? halfW - 4 : anchor === 'end' ? -(halfW - 4) : 0;
+  const topOffset = -fontSize * 0.72;
+  const cy = y + topOffset + height * 0.5 - 3;
+
+  return {
+    cx: x + shiftX,
+    cy,
+    halfW,
+    halfH,
+    angleDeg: 0
+  };
+}
+
+/** Check exact 2D SAT intersection between an OBB and any convex polygon (with optional expansion padding). */
+export function obbIntersectsConvexPolygon(box: OrientedBox, poly: Point[], pad = 0): boolean {
+  if (poly.length < 3) return false;
+  const halfPad = pad * 0.5;
+  const corners = obbCorners({ ...box, halfW: box.halfW + halfPad, halfH: box.halfH + halfPad });
+
+  const axes: Point[] = [];
+  const rad = (box.angleDeg * Math.PI) / 180;
+  axes.push([Math.cos(rad), Math.sin(rad)], [-Math.sin(rad), Math.cos(rad)]);
+  for (let i = 0; i < poly.length; i++) {
+    const p0 = poly[i];
+    const p1 = poly[(i + 1) % poly.length];
+    const dx = p1[0] - p0[0];
+    const dy = p1[1] - p0[1];
+    const len = Math.hypot(dx, dy);
+    if (len > 1e-6) {
+      axes.push([-dy / len, dx / len]);
+    }
+  }
+
+  for (const [ax, ay] of axes) {
+    let minA = Number.POSITIVE_INFINITY;
+    let maxA = Number.NEGATIVE_INFINITY;
+    for (const [cx, cy] of corners) {
+      const p = cx * ax + cy * ay;
+      if (p < minA) minA = p;
+      if (p > maxA) maxA = p;
+    }
+    let minB = Number.POSITIVE_INFINITY;
+    let maxB = Number.NEGATIVE_INFINITY;
+    for (const [px, py] of poly) {
+      const p = px * ax + py * ay;
+      if (p < minB) minB = p;
+      if (p > maxB) maxB = p;
+    }
+    if (maxA < minB || maxB < minA) return false;
+  }
+  return true;
+}

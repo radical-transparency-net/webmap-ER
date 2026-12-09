@@ -128,4 +128,54 @@ describe('60-deg Tullegrond Lattice Geometry', () => {
     const middleBox = measureLabelObb('rel=profile', 100, 50, 'middle', 10, 0);
     expect(middleBox.cx).toBeCloseTo(100, 4);
   });
+
+  it('computes pointy-top hex ring points, 60/45 snapped trunk/bypass routes, pill OBBs, and polygon SAT checks', async () => {
+    const mod = await import('../src/ui/graph/hex-lace/lattice');
+
+    // Pointy-top hex perimeter: horizontal rays (0 deg) land at flat vertical facet apothem = cos(30 deg) * R
+    const pEast = mod.hexRingPoint(0, 200);
+    expect(pEast[0]).toBeCloseTo(200 * Math.cos(Math.PI / 6), 4);
+    expect(pEast[1]).toBeCloseTo(0, 4);
+
+    // Vertex rays (30 deg) land at full circumradius = 200
+    const pVertex = mod.hexRingPoint(Math.PI / 6, 200);
+    expect(Math.hypot(pVertex[0], pVertex[1])).toBeCloseTo(200, 4);
+
+    expect(mod.pointyHexRingVertices(200)).toHaveLength(6);
+
+    // 60-deg and 45-deg skewed-X snapping
+    expect(mod.snapMetroBearing(43)).toBe(45);
+    expect(mod.snapMetroBearing(-58)).toBe(-60);
+    expect(mod.snapMetroBearing(133)).toBe(135);
+
+    // Trunk-and-branch routing preserves parallel lane separation & produces valid SVG path + trunk vectors
+    const tgt: [number, number] = [240, 90];
+    const laneA = mod.routeTrunkBranchPath([0, 0], tgt, 30, 110, -13.5, 34, 18.5, 16);
+    const laneB = mod.routeTrunkBranchPath([0, 0], tgt, 30, 110, 13.5, 34, 18.5, 16);
+    expect(laneA.d.startsWith('M ')).toBe(true);
+    expect(laneA.spans.length).toBeGreaterThanOrEqual(1);
+    expect(Math.hypot(laneA.trunkMid[0] - laneB.trunkMid[0], laneA.trunkMid[1] - laneB.trunkMid[1])).toBeGreaterThan(20);
+
+    // Bypass routing routes around origin without slicing through center hub
+    const bypass = mod.routeHexBypassPath([200, 40], [-200, -40], 140, 0, 18.5, 18.5, 16);
+    expect(bypass.d.startsWith('M ')).toBe(true);
+    for (const [s0, s1] of bypass.spans) {
+      const mx = 0.5 * (s0[0] + s1[0]);
+      const my = 0.5 * (s0[1] + s1[1]);
+      expect(Math.hypot(mx, my)).toBeGreaterThan(60);
+    }
+
+    // Pill and multi-line OBB extents + convex polygon intersection
+    const pill = mod.measurePillObb('rel=alternate x4', 100, 50, 10, 19, 16);
+    expect(pill.halfW).toBeGreaterThan(35);
+    expect(pill.halfH).toBeCloseTo(9.5, 4);
+
+    const multi = mod.measureMultiLineObb(['·provenance', 'linkset.json'], 0, 0, 'start', 11, 14);
+    expect(multi.halfH).toBeGreaterThan(12);
+    expect(multi.cx).toBeGreaterThan(20);
+
+    const tri: [number, number][] = [[0, 0], [60, 0], [30, 50]];
+    expect(mod.obbIntersectsConvexPolygon({ cx: 30, cy: 20, halfW: 10, halfH: 10, angleDeg: 0 }, tri, 0)).toBe(true);
+    expect(mod.obbIntersectsConvexPolygon({ cx: 120, cy: 20, halfW: 10, halfH: 10, angleDeg: 0 }, tri, 0)).toBe(false);
+  });
 });
