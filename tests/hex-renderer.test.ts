@@ -2,6 +2,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import { buildHexTopologyLayout } from '../src/ui/graph/hex-lace/topology-layout';
 import { renderHexLaceGraph } from '../src/ui/graph/hex-lace/renderer';
+import { measureSeedPillObb } from '../src/ui/graph/hex-lace/label-placer';
+import { fmt } from '../src/ui/graph/hex-lace/lattice';
 import { evaluateHealthAndGaps } from '../src/core/triage/diagnostics';
 
 describe('60-deg Hex-Lace 5-Layer SVG Renderer', () => {
@@ -93,6 +95,33 @@ describe('60-deg Hex-Lace 5-Layer SVG Renderer', () => {
     expect(bundles.length).toBeGreaterThan(0);
     for (const b of bundles) {
       expect(b.getAttribute('transform')).not.toContain('rotate(');
+    }
+  });
+
+  it('aligns g[data-seed-pill] rect center and dimensions 1:1 with measureSeedPillObb for short 2-char seed and start/end anchors', () => {
+    const container = document.createElement('div');
+    const layout = buildHexTopologyLayout('https://example.org/ds', [], { showMissingLinks: false });
+    const seedNode = layout.nodes.find(n => n.isSeed)!;
+    expect(seedNode).toBeDefined();
+    expect(seedNode.labelLines.join(' ')).toBe('ds');
+
+    for (const anchor of ['start', 'end', 'middle'] as const) {
+      seedNode.labelAnchor = anchor;
+      const svg = renderHexLaceGraph(container, layout);
+      const pillGroup = svg.querySelector('g[data-seed-pill]') as SVGGElement;
+      const pillRect = pillGroup.querySelector('rect') as SVGRectElement;
+      expect(pillGroup).not.toBeNull();
+      expect(pillRect).not.toBeNull();
+
+      const lx = seedNode.x + seedNode.labelOffset[0];
+      const ly = seedNode.y + seedNode.labelOffset[1];
+      const expected = measureSeedPillObb('ds', lx, ly, anchor);
+
+      expect(pillGroup.getAttribute('transform')).toBe(`translate(${fmt(expected.cx)}, ${fmt(expected.cy)})`);
+      expect(pillRect.getAttribute('width')).toBe(fmt(expected.width));
+      expect(pillRect.getAttribute('height')).toBe(fmt(expected.height));
+      expect(pillRect.getAttribute('x')).toBe(fmt(-expected.width * 0.5));
+      expect(pillRect.getAttribute('y')).toBe(fmt(-expected.height * 0.5));
     }
   });
 });

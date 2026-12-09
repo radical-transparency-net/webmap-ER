@@ -203,5 +203,42 @@ describe('Graph Visualizer Model', () => {
     const tooltip = panel.querySelector('.graph-tooltip') as HTMLElement;
     expect(tooltip.textContent).toContain('alternate');
     expect(tooltip.textContent).toContain('describedby');
+
+    // Track status key decorative swatches carry aria-hidden="true"
+    const samples = Array.from(panel.querySelectorAll('.graph-track-key i.track-sample'));
+    expect(samples).toHaveLength(3);
+    for (const sample of samples) {
+      expect(sample.getAttribute('aria-hidden')).toBe('true');
+    }
+  });
+
+  it('escapes XSS payloads in rel inside toast notifications and inspects fallback empty-seed hubs as Seed Hub', () => {
+    document.body.innerHTML = '';
+    const store = new AppStore();
+    store.setSeedUri('https://example.org/dataset');
+    store.setShowNonRtLinks(true);
+    store.answerQuestionWithProvenance('q-xss', '<img src=x>', 'https://example.org/target-xss', 'HUMAN');
+
+    const panel = createGraphPanel(store);
+    const targetNode = panel.querySelector('[data-node-id="https://example.org/target-xss"]') as SVGElement;
+    expect(targetNode).not.toBeNull();
+    targetNode.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+
+    const toastDescs = Array.from(document.querySelectorAll('#toast-root .toast-desc'));
+    expect(toastDescs.length).toBeGreaterThan(0);
+    const lastToast = toastDescs[toastDescs.length - 1];
+    expect(lastToast.querySelector('img')).toBeNull();
+    expect(lastToast.innerHTML).toContain('&lt;img src=x&gt;');
+
+    // Empty seedUri fallback hub click still inspects as Seed Hub
+    document.body.innerHTML = '';
+    const emptySeedStore = new AppStore();
+    emptySeedStore.setSeedUri('');
+    const emptyPanel = createGraphPanel(emptySeedStore);
+    const hubNode = emptyPanel.querySelector('.hex-layer-nodes .graph-node') as SVGElement;
+    expect(hubNode).not.toBeNull();
+    hubNode.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    const seedToastTitle = document.querySelector('#toast-root .toast-title');
+    expect(seedToastTitle?.textContent).toBe('Seed Inspected');
   });
 });

@@ -11,7 +11,7 @@ import {
 } from './tokens';
 import { STATION_ICONS } from './icons';
 import { Point, fmt, hexToPx, pointyHexVertices, pointyHexRingVertices } from './lattice';
-import { measureZoneHeaderSize } from './label-placer';
+import { measureZoneHeaderSize, measureSeedPillObb } from './label-placer';
 import { HexStationNode, HexTransitEdge, HexTopologyLayout } from './topology-layout';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -434,15 +434,23 @@ export function renderHexLaceGraph(
 
     if (node.isSeed) {
       const seedText = lines.join(' ');
-      const pillW = Math.max(84, seedText.length * 7.8 + 24);
-      const pillH = 24;
+      const seedPill = measureSeedPillObb(seedText, lx, ly, node.labelAnchor);
       const sg = el('g', {
         'data-seed-pill': node.id,
         'data-node-label': node.id,
-        transform: `translate(${fmt(lx)}, ${fmt(ly)})`,
+        transform: `translate(${fmt(seedPill.cx)}, ${fmt(seedPill.cy)})`,
         opacity: '1'
       });
-      sg.appendChild(el('rect', { class: 'seed-pill-bg', x: fmt(-pillW * 0.5), y: fmt(-pillH * 0.5), width: fmt(pillW), height: fmt(pillH), rx: '8' }));
+      sg.appendChild(
+        el('rect', {
+          class: 'seed-pill-bg',
+          x: fmt(-seedPill.width * 0.5),
+          y: fmt(-seedPill.height * 0.5),
+          width: fmt(seedPill.width),
+          height: fmt(seedPill.height),
+          rx: '8'
+        })
+      );
       const stTxt = el('text', { class: 'seed-pill-text', x: '0', y: '4.2' });
       stTxt.textContent = seedText;
       sg.appendChild(stTxt);

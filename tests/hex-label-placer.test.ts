@@ -4,6 +4,7 @@ import {
   displayNodeLabel,
   measureBundlePillSize,
   measureZoneHeaderSize,
+  measureSeedPillObb,
   LabelPlacerNode,
   LabelPlacerBundle,
   LabelPlacerEdge,
@@ -790,9 +791,9 @@ describe('Hex-Lace Collision-Free Label Placer', () => {
     expect(multiABox).toBeDefined();
     expect(multiBBox).toBeDefined();
 
-    const baseSeedBox = measureMultiLineObb(['arms-mbon-dataset'], 0, 0, 'middle', 12, 14);
-    expect(seedBox!.halfW).toBeCloseTo(baseSeedBox.halfW + 10, 6);
-    expect(seedBox!.halfH).toBeCloseTo(baseSeedBox.halfH + 4, 6);
+    const expectedSeedPill = measureSeedPillObb('arms-mbon-dataset', 0, 0, seedNode.labelAnchor);
+    expect(seedBox!.halfW).toBeCloseTo(expectedSeedPill.box.halfW, 6);
+    expect(seedBox!.halfH).toBeCloseTo(expectedSeedPill.box.halfH, 6);
 
     const singleLineBox = measureMultiLineObb(['·provenance'], 0, 0, 'start', 11, 14);
     expect(multiABox!.halfH).toBeGreaterThan(singleLineBox.halfH);
@@ -1066,5 +1067,50 @@ describe('Hex-Lace Zero-Overlap Invariant Across Real Scenarios', () => {
         HEX_GRID_TOKENS.hub_outer_r
       );
     }
+  });
+
+  it('computes 1:1 SAT OBB bounds via measureSeedPillObb for short 2-char seed stems and start/middle/end anchors', () => {
+    const startPill = measureSeedPillObb('ds', 100, 50, 'start');
+    expect(startPill.width).toBe(84);
+    expect(startPill.height).toBe(24);
+    expect(startPill.cx).toBe(100 + (42 - 4));
+    expect(startPill.cy).toBe(50);
+    expect(startPill.box).toEqual({
+      cx: startPill.cx,
+      cy: startPill.cy,
+      halfW: 42,
+      halfH: 12,
+      angleDeg: 0
+    });
+
+    const endPill = measureSeedPillObb('ds', 100, 50, 'end');
+    expect(endPill.cx).toBe(100 - (42 - 4));
+    expect(endPill.cy).toBe(50);
+
+    const midPill = measureSeedPillObb('ds', 100, 50, 'middle');
+    expect(midPill.cx).toBe(100);
+    expect(midPill.cy).toBe(50);
+
+    const seedNode: LabelPlacerNode = {
+      id: 'https://example.org/ds',
+      label: 'ds',
+      labelLines: ['ds'],
+      x: 0,
+      y: 0,
+      isSeed: true,
+      style: 'hub',
+      preferredDir: 'S',
+      labelOffset: [0, 0],
+      labelAnchor: 'middle'
+    };
+    const { labelBoxes } = resolveNonOverlappingLabels([seedNode], [], []);
+    expect(labelBoxes).toHaveLength(1);
+    const expected = measureSeedPillObb(
+      'ds',
+      seedNode.x + seedNode.labelOffset[0],
+      seedNode.y + seedNode.labelOffset[1],
+      seedNode.labelAnchor
+    );
+    expect(labelBoxes[0].box).toEqual(expected.box);
   });
 });

@@ -114,9 +114,9 @@ export function createGraphPanel(store: AppStore): HTMLElement {
           `;
         }).join('') : `<span class="legend-empty-hint">Enter a seed URI or prescribe relations to populate RT-Pattern zones.</span>`}
         <div class="graph-track-key" aria-label="Track status key">
-          <span class="track-key-item"><i class="track-sample declared"></i>Declared</span>
-          <span class="track-key-item"><i class="track-sample inferred"></i>Missing</span>
-          <span class="track-key-item"><i class="track-sample transport"></i>Transport</span>
+          <span class="track-key-item"><i class="track-sample declared" aria-hidden="true"></i>Declared</span>
+          <span class="track-key-item"><i class="track-sample inferred" aria-hidden="true"></i>Missing</span>
+          <span class="track-key-item"><i class="track-sample transport" aria-hidden="true"></i>Transport</span>
         </div>
       </div>
     `;
@@ -141,6 +141,7 @@ export function createGraphPanel(store: AppStore): HTMLElement {
       {
         onNodeClick: (nodeId) => {
           store.setSelectedNode(nodeId);
+          const clickedNode = layout.nodes.find(n => n.id === nodeId);
           if (nodeId.startsWith('ghost-')) {
             const rel = nodeId.replace('ghost-', '');
             const activeFilter = state.activePatternId && state.activePatternId !== 'ALL' ? state.activePatternId : undefined;
@@ -148,18 +149,17 @@ export function createGraphPanel(store: AppStore): HTMLElement {
             const qIdx = questions.findIndex(q => q.rel.toLowerCase() === rel.toLowerCase());
             if (qIdx >= 0) {
               store.setQuestionIndex(qIdx);
-              showToast('Prescription Focused', `Navigated to question for rel="${rel}"`, 'info');
+              showToast('Prescription Focused', `Navigated to question for rel="${escapeHtml(rel)}"`, 'info');
             } else {
-              showToast('Missing Relation', `Prescription card opened for rel="${rel}"`, 'info');
+              showToast('Missing Relation', `Prescription card opened for rel="${escapeHtml(rel)}"`, 'info');
             }
-          } else if (nodeId === state.seedUri) {
+          } else if (clickedNode?.isSeed || nodeId === state.seedUri) {
             showToast('Seed Inspected', 'Inspecting root target seed resource.', 'info');
           } else {
-            const matchedNode = layout.nodes.find(n => n.id === nodeId);
-            const relSummary = matchedNode?.incomingRels?.length
-              ? matchedNode.incomingRels.join(', ')
-              : state.links.find(l => l.target === nodeId || matchedNode?.allTargetUris.includes(l.target))?.rel || 'node';
-            showToast('Node Inspected', `Inspecting rel="${relSummary}" in left panel.`, 'info');
+            const relSummary = clickedNode?.incomingRels?.length
+              ? clickedNode.incomingRels.join(', ')
+              : state.links.find(l => l.target === nodeId || clickedNode?.allTargetUris.includes(l.target))?.rel || 'node';
+            showToast('Node Inspected', `Inspecting rel="${escapeHtml(relSummary)}" in left panel.`, 'info');
           }
         },
         onNodeHover: (node, evt) => {

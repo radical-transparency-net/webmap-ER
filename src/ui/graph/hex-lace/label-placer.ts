@@ -91,6 +91,29 @@ export function measureBundlePillSize(labelText: string): { width: number; heigh
   return { width: obb.halfW * 2, height: obb.halfH * 2 };
 }
 
+/** Measure exact horizontal OBB & SVG rect geometry of the seed hub caption pill. */
+export function measureSeedPillObb(
+  seedText: string,
+  x: number,
+  y: number,
+  anchor: 'start' | 'middle' | 'end'
+): { cx: number; cy: number; width: number; height: number; box: OrientedBox } {
+  const width = Math.max(84, seedText.length * 7.8 + 24);
+  const height = 24;
+  const halfW = width * 0.5;
+  const halfH = height * 0.5;
+  const shiftX = anchor === 'start' ? halfW - 4 : anchor === 'end' ? -(halfW - 4) : 0;
+  const cx = x + shiftX;
+  const cy = y;
+  return {
+    cx,
+    cy,
+    width,
+    height,
+    box: { cx, cy, halfW, halfH, angleDeg: 0 }
+  };
+}
+
 /** Measure exact horizontal pixel box of a two-part `[RT-Pxx | Category]` metro header badge. */
 export function measureZoneHeaderSize(
   rtCode: string,
@@ -202,16 +225,15 @@ function compassOrderFromAngle(angleDeg?: number, fallback: CompassDir = 'E'): C
 }
 
 function measureNodeBox(node: LabelPlacerNode, x: number, y: number, anchor: 'start' | 'middle' | 'end'): OrientedBox {
+  if (node.isSeed) {
+    const seedText = node.labelLines?.length ? node.labelLines.join(' ') : displayNodeLabel(node.label);
+    return measureSeedPillObb(seedText, x, y, anchor).box;
+  }
   if (node.labelLines && node.labelLines.length > 0) {
-    const fontSize = node.isSeed ? 12 : 11;
-    const base = measureMultiLineObb(node.labelLines, x, y, anchor, fontSize, 14);
-    if (node.isSeed) {
-      return { ...base, halfW: base.halfW + 10, halfH: base.halfH + 4 };
-    }
-    return base;
+    return measureMultiLineObb(node.labelLines, x, y, anchor, 11, 14);
   }
   const text = displayNodeLabel(node.label);
-  return measureLabelObb(text, x, y, anchor, node.isSeed ? 12 : 11, 0);
+  return measureLabelObb(text, x, y, anchor, 11, 0);
 }
 
 function placeRadialNodeLabel(
