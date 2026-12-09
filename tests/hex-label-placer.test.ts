@@ -1056,5 +1056,15 @@ describe('Hex-Lace Zero-Overlap Invariant Across Real Scenarios', () => {
     // Bundle pills collapse repeated rel=alternate & rel=cite-as
     expect(layout.edgeBundles.find(b => b.rel === 'alternate')?.labelText).toBe('rel=alternate ×4');
     expect(layout.edgeBundles.find(b => b.rel === 'cite-as')?.labelText).toBe('rel=cite-as ×3');
+
+    // Cross-sector describes chord must take a bypass channel strictly outside the central hub
+    const describesEdge = layout.edges.find(e => e.rel === 'describes');
+    expect(describesEdge).toBeDefined();
+    expect(describesEdge!.spans.length).toBeGreaterThan(0);
+    for (const [s0, s1] of describesEdge!.spans) {
+      expect(Math.hypot(0.5 * (s0[0] + s1[0]), 0.5 * (s0[1] + s1[1]))).toBeGreaterThan(
+        HEX_GRID_TOKENS.hub_outer_r
+      );
+    }
   });
 });

@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { buildHexTopologyLayout } from '../src/ui/graph/hex-lace/topology-layout';
+import { pointyHexRingVertices } from '../src/ui/graph/hex-lace/lattice';
 import { evaluateHealthAndGaps } from '../src/core/triage/diagnostics';
 import { DiscoveredLink } from '../src/core/wrx/types';
 
@@ -386,5 +387,138 @@ describe('Hex-Lace Dynamic Topology Layout', () => {
     expect(altBundle).toBeDefined();
     expect(altBundle?.count).toBe(3);
     expect(altBundle?.labelText).toBe('rel=alternate ×3');
+  });
+
+  it('ignores self-loop-only anchors without materializing phantom stations and promotes anchored children to root', () => {
+    const seed = 'https://example.org/ds';
+    const links: DiscoveredLink[] = [
+      { target: 'https://example.org/self', rel: 'self', anchor: 'https://example.org/self', source: 'link-header' },
+      { target: 'https://example.org/child', rel: 'describedby', anchor: 'https://example.org/self', source: 'linkset' }
+    ];
+    const layout = buildHexTopologyLayout(seed, links, { showMissingLinks: false });
+
+    expect(layout.nodes.some(n => n.id === 'https://example.org/self')).toBe(false);
+    const childNode = layout.nodes.find(n => n.id === 'https://example.org/child');
+    expect(childNode).toBeDefined();
+    expect(childNode?.hopDepth).toBe(1);
+
+    expect(layout.edges).toHaveLength(1);
+    expect(layout.edges[0].source).toBe(seed);
+    expect(layout.edges[0].target).toBe('https://example.org/child');
+    expect(layout.edges[0].rel).toBe('describedby');
+  });
+
+  it('spreads Hop-2 and Hop-3 children of a boundary Hop-1 node cleanly inside narrow multi-pattern sectors', () => {
+    const seed = 'https://example.org/narrow-ds';
+    const otherPatternRels = [
+      'http://schema.org/hasPart',
+      'alternate',
+      'describedby',
+      'service-desc',
+      'sitemap',
+      'item',
+      'linkset',
+      'latest-version'
+    ];
+    const links: DiscoveredLink[] = [
+      { target: 'https://example.org/p1-a', rel: 'profile', source: 'link-header' },
+      { target: 'https://example.org/p1-b', rel: 'profile', source: 'link-header' },
+      { target: 'https://example.org/p1-a-part-1', rel: 'schema:hasPart', anchor: 'https://example.org/p1-a', source: 'linkset' },
+      { target: 'https://example.org/p1-a-part-2', rel: 'schema:hasPart', anchor: 'https://example.org/p1-a', source: 'linkset' },
+      { target: 'https://example.org/p1-a-part-3', rel: 'schema:hasPart', anchor: 'https://example.org/p1-a', source: 'linkset' },
+      { target: 'https://example.org/p1-a-leaf-1', rel: 'schema:hasPart', anchor: 'https://example.org/p1-a-part-1', source: 'linkset' },
+      { target: 'https://example.org/p1-a-leaf-2', rel: 'schema:hasPart', anchor: 'https://example.org/p1-a-part-1', source: 'linkset' },
+      { target: 'https://example.org/p1-a-leaf-3', rel: 'schema:hasPart', anchor: 'https://example.org/p1-a-part-1', source: 'linkset' }
+    ];
+    otherPatternRels.forEach((rel, pIdx) => {
+      for (let i = 0; i < 6; i++) {
+        links.push({
+          target: `https://example.org/pat-${pIdx + 2}-${i + 1}`,
+          rel,
+          source: 'link-header'
+        });
+      }
+    });
+
+    const layout = buildHexTopologyLayout(seed, links, { showMissingLinks: false });
+    const pt01Zone = layout.zones.find(z => z.patternKey === 'PT-01')!;
+    const pt02Zone = layout.zones.find(z => z.patternKey === 'PT-02')!;
+    expect(pt01Zone).toBeDefined();
+    expect(pt02Zone).toBeDefined();
+
+    const hop2Nodes = layout.nodes.filter(n => n.hopDepth === 2 && n.patternKey === 'PT-01');
+    const hop3Nodes = layout.nodes.filter(n => n.hopDepth === 3 && n.patternKey === 'PT-01');
+    expect(hop2Nodes).toHaveLength(3);
+    expect(hop3Nodes).toHaveLength(3);
+
+    for (const tierNodes of [hop2Nodes, hop3Nodes]) {
+      for (let i = 0; i < tierNodes.length; i++) {
+        for (let j = i + 1; j < tierNodes.length; j++) {
+          const dist = Math.hypot(tierNodes[i].x - tierNodes[j].x, tierNodes[i].y - tierNodes[j].y);
+          expect(dist).toBeGreaterThanOrEqual(20);
+        }
+        // Must remain within PT-01's narrow sector rather than bleeding into adjacent PT-02
+        const angDeltaToOwn = Math.abs(tierNodes[i].preferredAngleDeg - pt01Zone.sectorMidDeg);
+        const angDeltaToNext = Math.abs(tierNodes[i].preferredAngleDeg - pt02Zone.sectorMidDeg);
+        expect(angDeltaToOwn).toBeLessThan(angDeltaToNext);
+      }
+    }
+  });
+
+  it('maintains strictly increasing Euclidean hop-ring clearance when r1 >= 900', () => {
+    const seed = 'https://example.org/dense-ds';
+    const links: DiscoveredLink[] = [];
+    const rels = ['profile', 'alternate', 'describedby', 'item'];
+    // 18 Hop-1 targets per pattern (72 total) drives r1 >= 900 via sibling spacing & circumference
+    for (const rel of rels) {
+      for (let i = 0; i < 18; i++) {
+        links.push({
+          target: `https://example.org/${rel}-target-${i + 1}`,
+          rel,
+          source: 'link-header'
+        });
+      }
+    }
+    // Attach 1 Hop-2 node on the flat-edge (60 deg) sector ('alternate') and 1 Hop-3 node on it
+    links.push({
+      target: 'https://example.org/dense-hop2',
+      rel: 'http://schema.org/hasPart',
+      anchor: 'https://example.org/alternate-target-10',
+      source: 'linkset'
+    });
+    links.push({
+      target: 'https://example.org/dense-hop3',
+      rel: 'http://schema.org/hasPart',
+      anchor: 'https://example.org/dense-hop2',
+      source: 'linkset'
+    });
+
+    const layout = buildHexTopologyLayout(seed, links, { showMissingLinks: false });
+    expect(layout.hopRings[0]).toBeGreaterThanOrEqual(900);
+    expect(layout.hopRings).toHaveLength(3);
+    expect(0.866025 * layout.hopRings[1]).toBeGreaterThan(layout.hopRings[0]);
+    expect(0.866025 * layout.hopRings[2]).toBeGreaterThan(layout.hopRings[1]);
+
+    const dist = (n: (typeof layout.nodes)[number]) => Math.hypot(n.x, n.y);
+    const r1Nodes = layout.nodes.filter(n => n.hopDepth === 1);
+    const r2Nodes = layout.nodes.filter(n => n.hopDepth === 2);
+    const r3Nodes = layout.nodes.filter(n => n.hopDepth === 3);
+
+    expect(r2Nodes).toHaveLength(1);
+    expect(r3Nodes).toHaveLength(1);
+    expect(Math.max(...r1Nodes.map(dist))).toBeLessThan(Math.min(...r2Nodes.map(dist)));
+    expect(Math.max(...r2Nodes.map(dist))).toBeLessThan(Math.min(...r3Nodes.map(dist)));
+
+    // Bounds must enclose every vertex of all concentric hop rings
+    const maxX = layout.bounds.minX + layout.bounds.width;
+    const maxY = layout.bounds.minY + layout.bounds.height;
+    for (const ringR of layout.hopRings) {
+      for (const [vx, vy] of pointyHexRingVertices(ringR)) {
+        expect(vx).toBeGreaterThanOrEqual(layout.bounds.minX);
+        expect(vx).toBeLessThanOrEqual(maxX);
+        expect(vy).toBeGreaterThanOrEqual(layout.bounds.minY);
+        expect(vy).toBeLessThanOrEqual(maxY);
+      }
+    }
   });
 });

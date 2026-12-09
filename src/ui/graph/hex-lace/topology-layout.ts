@@ -19,6 +19,7 @@ import {
   HexNormalDir,
   obbCorners,
   hexRingPoint,
+  pointyHexRingVertices,
   snapMetroBearing,
   routeTrunkBranchPath,
   routeHexBypassPath,
@@ -380,9 +381,16 @@ export function buildHexTopologyLayout(
     return acc;
   };
 
+  // Filter out direct self-loops before registering targets so self-loop-only URIs never become phantom anchors
+  const filteredLinks = visibleLinks.filter(l => {
+    const t = canonicalizeStationUri(l.target).key;
+    const a = l.anchor ? canonicalizeStationUri(l.anchor).key : rootCanon.key;
+    return a !== t;
+  });
+
   // Pre-register known target canonical keys so anchor resolution matches merged targets reliably
   const knownTargetCanon = new Set<string>();
-  for (const l of visibleLinks) {
+  for (const l of filteredLinks) {
     const c = canonicalizeStationUri(l.target);
     if (c.key !== rootCanon.key) {
       knownTargetCanon.add(c.key);
@@ -391,7 +399,7 @@ export function buildHexTopologyLayout(
   }
 
   const pending: PendingItem[] = [];
-  visibleLinks.forEach((l, idx) => {
+  filteredLinks.forEach((l, idx) => {
     const tgtC = canonicalizeStationUri(l.target);
     const ancC = l.anchor ? canonicalizeStationUri(l.anchor) : null;
     const srcKey = ancC && ancC.key !== rootCanon.key && knownTargetCanon.has(ancC.key) ? ancC.key : rootCanon.key;
@@ -502,11 +510,6 @@ export function buildHexTopologyLayout(
     }
   }
 
-  // Filter out edges whose source/target exceeded maxDepth=3
-  const reachablePending = pending.filter(
-    it => hopDepthMap.has(it.sourceCanonical) && hopDepthMap.has(it.targetCanonical)
-  );
-
   // 5. Choose primary pattern & primary rel for each station
   const stationMeta = new Map<
     string,
@@ -552,13 +555,24 @@ export function buildHexTopologyLayout(
     }
   }
 
+  // Filter out edges whose endpoints exceeded maxDepth=3 or lack materialized station metadata
+  const reachablePending = pending.filter(
+    it =>
+      hopDepthMap.has(it.sourceCanonical) &&
+      hopDepthMap.has(it.targetCanonical) &&
+      (it.sourceCanonical === rootCanon.key || stationMeta.has(it.sourceCanonical)) &&
+      (it.targetCanonical === rootCanon.key || stationMeta.has(it.targetCanonical))
+  );
+
   // 6. Smart non-truncated labels + same-basename disambiguation
+  const primaryLabelsByKey = new Map<string, string>();
   const nonGhostItems = Array.from(stations.values())
     .filter(acc => hopDepthMap.has(acc.canonicalKey) && !acc.isGhost)
     .map(acc => {
       const meta = stationMeta.get(acc.canonicalKey);
       const rawLabel = extractContextualLabel(acc.preferredUri, meta?.primaryRel);
       const primaryLabel = elideSeedPrefix(rawLabel, seedStem);
+      primaryLabelsByKey.set(acc.canonicalKey, primaryLabel);
       return { id: acc.canonicalKey, preferredUri: acc.preferredUri, primaryLabel };
     });
   const sublabels = disambiguateStationLabels(nonGhostItems);
@@ -699,36 +713,85 @@ export function buildHexTopologyLayout(
       const baseAngle = stationAnglesDeg.get(p) ?? 0;
       const pk = stationMeta.get(children[0])?.patternKey;
       const sector = pk ? sectorSpans.get(pk) : undefined;
+      const minWall = sector ? sector.startDeg + 3 : -180;
+      const maxWall = sector ? sector.endDeg - 3 : 180;
+      const usableSweep = Math.max(0.5, maxWall - minWall);
+
       if (children.length === 1) {
-        stationAnglesDeg.set(children[0], baseAngle);
+        const ang = sector ? Math.max(minWall, Math.min(maxWall, baseAngle)) : baseAngle;
+        stationAnglesDeg.set(children[0], ang);
       } else {
-        const halfSpread = Math.min(18, Math.max(8, children.length * 4.5));
-        children.forEach((child, idx) => {
-          const offset = ((idx / (children.length - 1)) - 0.5) * 2 * halfSpread;
-          let ang = baseAngle + offset;
-          if (sector && populatedPatterns.length > 1) {
-            ang = Math.max(sector.startDeg + 3, Math.min(sector.endDeg - 3, ang));
+        const rawHalfSpread = Math.min(18, Math.max(8, children.length * 4.5));
+        const halfSpread = sector ? Math.min(rawHalfSpread, usableSweep * 0.5) : rawHalfSpread;
+        let spanStart = baseAngle - halfSpread;
+        let spanEnd = baseAngle + halfSpread;
+        if (sector) {
+          if (spanStart < minWall) {
+            const shift = minWall - spanStart;
+            spanStart += shift;
+            spanEnd += shift;
           }
-          stationAnglesDeg.set(child, ang);
+          if (spanEnd > maxWall) {
+            const shift = spanEnd - maxWall;
+            spanStart -= shift;
+            spanEnd -= shift;
+          }
+          spanStart = Math.max(minWall, spanStart);
+          spanEnd = Math.min(maxWall, spanEnd);
+        }
+        children.forEach((child, idx) => {
+          const frac = idx / (children.length - 1);
+          stationAnglesDeg.set(child, spanStart + frac * (spanEnd - spanStart));
         });
       }
+    }
+
+    // Deterministic per-sector forward+backward relaxation pass so same-ring siblings never overlap
+    for (const pk of populatedPatterns) {
+      const sector = sectorSpans.get(pk);
+      if (!sector) continue;
+      const sectorChildren = tierKeys
+        .filter(k => stationMeta.get(k)?.patternKey === pk)
+        .sort((a, b) => (stationAnglesDeg.get(a)! - stationAnglesDeg.get(b)!) || a.localeCompare(b));
+      if (sectorChildren.length <= 1) continue;
+
+      const sectorSweep = sector.endDeg - sector.startDeg;
+      const minWall = sector.startDeg + 3;
+      const maxWall = sector.endDeg - 3;
+      const usableSweep = Math.max(0.5, maxWall - minWall);
+      const rawMinSep = Math.max(4, (sectorSweep - 6) / (sectorChildren.length + 1));
+      const minSep = Math.min(rawMinSep, usableSweep / Math.max(1, sectorChildren.length - 1));
+
+      const angles = sectorChildren.map(k => Math.max(minWall, Math.min(maxWall, stationAnglesDeg.get(k)!)));
+      for (let i = 1; i < angles.length; i++) {
+        angles[i] = Math.max(angles[i], angles[i - 1] + minSep);
+      }
+      angles[angles.length - 1] = Math.min(maxWall, Math.max(minWall, angles[angles.length - 1]));
+      for (let i = angles.length - 2; i >= 0; i--) {
+        angles[i] = Math.min(angles[i], angles[i + 1] - minSep);
+      }
+      sectorChildren.forEach((k, idx) => {
+        stationAnglesDeg.set(k, angles[idx]);
+      });
     }
   }
 
   // Size concentric hexagonal hop rings so both sibling hexes and L0 pattern zone hulls stay disjoint
   const effHop1Count = Math.max(hop1Keys.length + populatedPatterns.length * 0.75, 4);
   const minSiblingR1 =
-    Number.isFinite(minIntraStepDeg) && minIntraStepDeg > 0.5
-      ? Math.min(950, Math.ceil(46 / (0.866 * 2 * Math.sin((minIntraStepDeg * Math.PI) / 360))))
+    Number.isFinite(minIntraStepDeg) && minIntraStepDeg > 0
+      ? Math.min(950, Math.ceil(46 / Math.max(1e-6, 0.866 * 2 * Math.sin((minIntraStepDeg * Math.PI) / 360))))
       : 0;
   let r1 = Math.max(225, Math.ceil((effHop1Count * 94) / (2 * Math.PI)), minSiblingR1);
-  const gap12 = Math.max(170, Math.ceil((hop2Keys.length * 90) / (2 * Math.PI)) * 0.45);
-  const gap23 = Math.max(160, Math.ceil((hop3Keys.length * 88) / (2 * Math.PI)) * 0.40);
+  const baseGap12 = Math.max(170, Math.ceil((hop2Keys.length * 90) / (2 * Math.PI)) * 0.45);
+  const baseGap23 = Math.max(160, Math.ceil((hop3Keys.length * 88) / (2 * Math.PI)) * 0.40);
+  const computeR2 = (ring1: number) => ring1 + Math.max(Math.ceil(ring1 * 0.22) + 45, baseGap12);
+  const computeR3 = (ring2: number) => ring2 + Math.max(Math.ceil(ring2 * 0.22) + 45, baseGap23);
 
   if (populatedPatterns.length > 1) {
     for (let iter = 0; iter < 20; iter++) {
-      const candR2 = r1 + gap12;
-      const candR3 = candR2 + gap23;
+      const candR2 = computeR2(r1);
+      const candR3 = computeR3(candR2);
       const testPolys: Point[][] = [];
       for (const pk of populatedPatterns) {
         const pts: Point[] = [];
@@ -756,8 +819,8 @@ export function buildHexTopologyLayout(
     }
   }
 
-  const r2 = r1 + gap12;
-  const r3 = r2 + gap23;
+  const r2 = computeR2(r1);
+  const r3 = computeR3(r2);
   const hopRings = hop3Keys.length > 0 ? [r1, r2, r3] : hop2Keys.length > 0 ? [r1, r2] : [r1];
 
   // 8. Build HexStationNodes on concentric hexagonal perimeters
@@ -806,7 +869,7 @@ export function buildHexTopologyLayout(
 
     const rawLabel = acc.isGhost
       ? `Missing: rel="${acc.ghostRel || meta.primaryRel}"`
-      : elideSeedPrefix(extractContextualLabel(acc.preferredUri, meta.primaryRel), seedStem);
+      : (primaryLabelsByKey.get(key) ?? elideSeedPrefix(extractContextualLabel(acc.preferredUri, meta.primaryRel), seedStem));
     const labelLines = acc.isGhost
       ? [`Missing:`, `rel="${acc.ghostRel || meta.primaryRel}"`]
       : formatStationLabelLines(rawLabel, sublabels.get(key), 22);
@@ -1093,6 +1156,9 @@ export function buildHexTopologyLayout(
     if (y - pad < minY) minY = y - pad;
     if (y + pad > maxY) maxY = y + pad;
   };
+  for (const ringR of hopRings) {
+    for (const [vx, vy] of pointyHexRingVertices(ringR)) expand(vx, vy, 12);
+  }
   for (const n of nodes) expand(n.x, n.y, n.style === 'hub' ? HEX_GRID_TOKENS.hub_outer_r + 12 : HEX_GRID_TOKENS.node_r + 12);
   for (const z of zones) for (const [zx, zy] of z.points) expand(zx, zy, 12);
   for (const lb of labelBoxes) for (const [cx, cy] of obbCorners(lb.box)) expand(cx, cy, 12);
