@@ -195,8 +195,8 @@ function compassOrderFromAngle(angleDeg?: number, fallback: CompassDir = 'E'): C
     E: 0, SE: 45, S: 90, SW: 135, W: 180, NW: -135, N: -90, NE: -45
   };
   return [...allDirs].sort((a, b) => {
-    const da = Math.abs((((angleDeg - dirVec[a] + 540) % 360) - 180));
-    const db = Math.abs((((angleDeg - dirVec[b] + 540) % 360) - 180));
+    const da = Math.abs((((angleDeg - dirVec[a]) % 360 + 540) % 360) - 180);
+    const db = Math.abs((((angleDeg - dirVec[b]) % 360 + 540) % 360) - 180);
     return da - db;
   });
 }
@@ -360,12 +360,12 @@ export function resolveNonOverlappingLabels(
     });
 
     const candidates: Point[] = [];
-    if (bundle.trunkMid && bundle.trunkDir) {
+    if (bundle.trunkMid) {
       const [mx, my] = bundle.trunkMid;
-      const [tx, ty] = bundle.trunkDir;
-      const tLen = Math.hypot(tx, ty) || 1;
-      const ux = tx / tLen;
-      const uy = ty / tLen;
+      const [rawTx, rawTy] = bundle.trunkDir ?? [0, 0];
+      const tLen = Math.hypot(rawTx, rawTy);
+      const ux = tLen > 1e-6 ? rawTx / tLen : 1;
+      const uy = tLen > 1e-6 ? rawTy / tLen : 0;
       const nx = -uy;
       const ny = ux;
       const alongShifts = [0, -22, 22, -46, 46];

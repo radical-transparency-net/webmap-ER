@@ -2,12 +2,21 @@ import { describe, it, expect } from 'vitest';
 import {
   resolveNonOverlappingLabels,
   displayNodeLabel,
+  measureBundlePillSize,
+  measureZoneHeaderSize,
   LabelPlacerNode,
   LabelPlacerBundle,
   LabelPlacerEdge,
   LabelPlacerZone
 } from '../src/ui/graph/hex-lace/label-placer';
-import { CompassDir, OrientedBox, Point, obbIntersects } from '../src/ui/graph/hex-lace/lattice';
+import {
+  CompassDir,
+  OrientedBox,
+  Point,
+  obbIntersects,
+  obbIntersectsConvexPolygon,
+  measureMultiLineObb
+} from '../src/ui/graph/hex-lace/lattice';
 import { HEX_GRID_TOKENS } from '../src/ui/graph/hex-lace/tokens';
 import { buildHexTopologyLayout } from '../src/ui/graph/hex-lace/topology-layout';
 import { evaluateHealthAndGaps } from '../src/core/triage/diagnostics';
@@ -487,6 +496,311 @@ describe('Hex-Lace Collision-Free Label Placer', () => {
     assertZeroHardCollisions(res.labelBoxes, nodes);
     expect(zones[0].labelAngle).toBe(0);
     expect(zones[0].headerWidth).toBeGreaterThan(100);
+  });
+
+  it('keeps Pass 4 zone header badges clear of non-owner adjacent zone polygons', () => {
+    const headerDims1 = measureZoneHeaderSize('RT-P01', 'Profiles');
+    const zone1: LabelPlacerZone = {
+      id: 'zone-1',
+      label: 'RT-P01 · Profiles',
+      rtCode: 'RT-P01',
+      headerLabel: 'Profiles',
+      points: [
+        [-100, -35],
+        [0, -35],
+        [20, 0],
+        [0, 35],
+        [-100, 35]
+      ],
+      preferredDir: 'E',
+      sectorMidDeg: 0,
+      edgeMap: {
+        E: [
+          [0, -35],
+          [20, 0]
+        ],
+        NE: [
+          [-100, -35],
+          [0, -35]
+        ],
+        SE: [
+          [0, 35],
+          [-100, 35]
+        ]
+      },
+      labelPos: [46, 0],
+      labelAngle: 0,
+      labelAnchor: 'middle'
+    };
+
+    const zone2: LabelPlacerZone = {
+      id: 'zone-2',
+      label: 'RT-P03 · Content Neg.',
+      rtCode: 'RT-P03',
+      headerLabel: 'Content Neg.',
+      points: [
+        [35, -90],
+        [210, -90],
+        [210, 90],
+        [35, 90]
+      ],
+      preferredDir: 'E',
+      sectorMidDeg: 0,
+      edgeMap: {
+        E: [
+          [210, -90],
+          [210, 90]
+        ]
+      },
+      labelPos: [236, 0],
+      labelAngle: 0,
+      labelAnchor: 'middle'
+    };
+
+    const naiveZone1Box: OrientedBox = {
+      cx: 46,
+      cy: 0,
+      halfW: headerDims1.width * 0.5,
+      halfH: headerDims1.height * 0.5,
+      angleDeg: 0
+    };
+    expect(obbIntersectsConvexPolygon(naiveZone1Box, zone2.points, 0)).toBe(true);
+
+    const nodes: LabelPlacerNode[] = [];
+    const res = resolveNonOverlappingLabels(nodes, [], [zone1, zone2]);
+    const zone1HeaderBox = res.labelBoxes.find(b => b.kind === 'zone' && b.id === 'zone-1')?.box;
+    const zone2HeaderBox = res.labelBoxes.find(b => b.kind === 'zone' && b.id === 'zone-2')?.box;
+    expect(zone1HeaderBox).toBeDefined();
+    expect(zone2HeaderBox).toBeDefined();
+    expect(obbIntersectsConvexPolygon(zone1HeaderBox!, zone2.points, 0)).toBe(false);
+    expect(obbIntersectsConvexPolygon(zone2HeaderBox!, zone1.points, 0)).toBe(false);
+    assertZeroHardCollisions(res.labelBoxes, nodes);
+  });
+
+  it('auto-sizes bundle pills and zone headers when explicit dimensions are omitted', () => {
+    const pillDims = measureBundlePillSize('rel=alternate ×4');
+    const headerDims = measureZoneHeaderSize('RT-P01', 'Profiles');
+    expect(pillDims.width).toBeGreaterThan(0);
+    expect(pillDims.height).toBeGreaterThan(0);
+    expect(headerDims.width).toBeGreaterThan(0);
+    expect(headerDims.height).toBeGreaterThan(0);
+    expect(headerDims.capWidth).toBeGreaterThan(0);
+
+    const bundle: LabelPlacerBundle = {
+      id: 'b-auto',
+      labelText: 'rel=alternate ×4',
+      trunkMid: [110, 0],
+      trunkDir: [1, 0],
+      labelPos: [110, 0]
+    };
+
+    const zone: LabelPlacerZone = {
+      id: 'z-auto',
+      label: 'RT-P01 · Profiles',
+      rtCode: 'RT-P01',
+      headerLabel: 'Profiles',
+      points: [
+        [180, -40],
+        [280, -40],
+        [280, 40],
+        [180, 40]
+      ],
+      preferredDir: 'E',
+      sectorMidDeg: 0,
+      edgeMap: {
+        E: [
+          [280, -40],
+          [280, 40]
+        ]
+      },
+      labelPos: [310, 0],
+      labelAngle: 0,
+      labelAnchor: 'middle'
+    };
+
+    const res = resolveNonOverlappingLabels([], [bundle], [zone]);
+    const bundleBox = res.labelBoxes.find(b => b.kind === 'bundle' && b.id === 'b-auto')?.box;
+    const zoneBox = res.labelBoxes.find(b => b.kind === 'zone' && b.id === 'z-auto')?.box;
+
+    expect(bundleBox).toBeDefined();
+    expect(zoneBox).toBeDefined();
+    expect(bundleBox!.halfW * 2).toBeCloseTo(pillDims.width, 6);
+    expect(bundleBox!.halfH * 2).toBeCloseTo(pillDims.height, 6);
+    expect(zoneBox!.halfW * 2).toBeCloseTo(headerDims.width, 6);
+    expect(zoneBox!.halfH * 2).toBeCloseTo(headerDims.height, 6);
+    expect(zone.headerWidth).toBe(headerDims.width);
+    expect(zone.headerHeight).toBe(headerDims.height);
+    assertZeroHardCollisions(res.labelBoxes, []);
+  });
+
+  it('uses preferredAngleDeg (including large negative angles) to drive Pass 3 direction priority', () => {
+    const node: LabelPlacerNode = {
+      id: 'n-angle',
+      label: 'nw-station',
+      x: 0,
+      y: 0,
+      isSeed: false,
+      style: 'normal',
+      preferredDir: 'E',
+      preferredAngleDeg: -135,
+      labelOffset: [0, 0],
+      labelAnchor: 'start'
+    };
+
+    const res = resolveNonOverlappingLabels([node], [], []);
+    expect(node.labelAnchor).toBe('end');
+    expect(node.labelOffset[0]).toBeLessThan(0);
+    expect(node.labelOffset[1]).toBeLessThan(0);
+    assertZeroHardCollisions(res.labelBoxes, [node]);
+
+    const wrappedNode: LabelPlacerNode = {
+      id: 'n-angle-neg-wrap',
+      label: 'nw-wrapped-station',
+      x: 0,
+      y: 0,
+      isSeed: false,
+      style: 'normal',
+      preferredDir: 'E',
+      preferredAngleDeg: -855,
+      labelOffset: [0, 0],
+      labelAnchor: 'start'
+    };
+
+    const wrappedRes = resolveNonOverlappingLabels([wrappedNode], [], []);
+    expect(wrappedNode.labelAnchor).toBe('end');
+    expect(wrappedNode.labelOffset[0]).toBeLessThan(0);
+    expect(wrappedNode.labelOffset[1]).toBeLessThan(0);
+    assertZeroHardCollisions(wrappedRes.labelBoxes, [wrappedNode]);
+  });
+
+  it('shifts collided trunkMid bundle pills clear of obstructing node hexes, including omitted or zero trunkDir', () => {
+    const node: LabelPlacerNode = {
+      id: 'obstructing-node',
+      label: 'station',
+      x: 100,
+      y: 0,
+      isSeed: false,
+      style: 'normal',
+      preferredDir: 'E',
+      labelOffset: [0, 0],
+      labelAnchor: 'start'
+    };
+
+    const bundleWithDir: LabelPlacerBundle = {
+      id: 'b-trunk-shift',
+      labelText: 'rel=alternate ×4',
+      trunkMid: [100, 0],
+      trunkDir: [1, 0],
+      labelPos: [100, 0]
+    };
+
+    const res1 = resolveNonOverlappingLabels([node], [bundleWithDir], []);
+    expect(bundleWithDir.labelPos).not.toEqual([100, 0]);
+    assertZeroHardCollisions(res1.labelBoxes, [node]);
+
+    const bundleOmittedDir: LabelPlacerBundle = {
+      id: 'b-trunk-omitted-dir',
+      labelText: 'rel=describedby ×2',
+      trunkMid: [100, 0],
+      labelPos: [500, 500]
+    };
+
+    const res2 = resolveNonOverlappingLabels(
+      [{ ...node, labelOffset: [0, 0], labelAnchor: 'start' }],
+      [bundleOmittedDir],
+      []
+    );
+    expect(Math.hypot(bundleOmittedDir.labelPos[0] - 100, bundleOmittedDir.labelPos[1])).toBeLessThan(80);
+    assertZeroHardCollisions(res2.labelBoxes, [node]);
+
+    const bundleZeroDir: LabelPlacerBundle = {
+      id: 'b-trunk-zero-dir',
+      labelText: 'rel=cite-as ×2',
+      trunkMid: [100, 0],
+      trunkDir: [0, 0],
+      labelPos: [100, 0]
+    };
+
+    const res3 = resolveNonOverlappingLabels(
+      [{ ...node, labelOffset: [0, 0], labelAnchor: 'start' }],
+      [bundleZeroDir],
+      []
+    );
+    expect(bundleZeroDir.labelPos).not.toEqual([100, 0]);
+    assertZeroHardCollisions(res3.labelBoxes, [node]);
+  });
+
+  it('clears neighboring boxes cleanly for colliding 2-line labelLines nodes and +10/+4 seed hub pill margins', () => {
+    const seedNode: LabelPlacerNode = {
+      id: 'seed-hub',
+      label: 'arms-mbon-dataset',
+      labelLines: ['arms-mbon-dataset'],
+      x: 0,
+      y: 0,
+      isSeed: true,
+      style: 'hub',
+      preferredDir: 'S',
+      labelOffset: [0, 0],
+      labelAnchor: 'middle'
+    };
+
+    const multiLineA: LabelPlacerNode = {
+      id: 'n-multiline-a',
+      label: 'arms-mbon.provenance.linkset.json',
+      labelLines: ['·provenance', '.linkset.json'],
+      x: 180,
+      y: 0,
+      isSeed: false,
+      style: 'normal',
+      preferredDir: 'E',
+      labelOffset: [0, 0],
+      labelAnchor: 'start'
+    };
+
+    const multiLineB: LabelPlacerNode = {
+      id: 'n-multiline-b',
+      label: 'arms-mbon.metadata.linkset.json',
+      labelLines: ['·metadata', '.linkset.json'],
+      x: 180,
+      y: 26,
+      isSeed: false,
+      style: 'normal',
+      preferredDir: 'E',
+      labelOffset: [0, 0],
+      labelAnchor: 'start'
+    };
+
+    // Place a bundle pill directly at the seed hub's primary South slot so the +10/+4 seed margin forces separation
+    const adjacentBundle: LabelPlacerBundle = {
+      id: 'b-near-seed',
+      labelText: 'rel=profile ×3',
+      trunkMid: [0, HEX_GRID_TOKENS.hub_outer_r + 22],
+      trunkDir: [1, 0],
+      labelPos: [0, HEX_GRID_TOKENS.hub_outer_r + 22]
+    };
+
+    const res = resolveNonOverlappingLabels([seedNode, multiLineA, multiLineB], [adjacentBundle], []);
+    const seedBox = res.labelBoxes.find(b => b.kind === 'node' && b.id === 'seed-hub')?.box;
+    const bundleBox = res.labelBoxes.find(b => b.kind === 'bundle' && b.id === 'b-near-seed')?.box;
+    const multiABox = res.labelBoxes.find(b => b.kind === 'node' && b.id === 'n-multiline-a')?.box;
+    const multiBBox = res.labelBoxes.find(b => b.kind === 'node' && b.id === 'n-multiline-b')?.box;
+
+    expect(seedBox).toBeDefined();
+    expect(bundleBox).toBeDefined();
+    expect(multiABox).toBeDefined();
+    expect(multiBBox).toBeDefined();
+
+    const baseSeedBox = measureMultiLineObb(['arms-mbon-dataset'], 0, 0, 'middle', 12, 14);
+    expect(seedBox!.halfW).toBeCloseTo(baseSeedBox.halfW + 10, 6);
+    expect(seedBox!.halfH).toBeCloseTo(baseSeedBox.halfH + 4, 6);
+
+    const singleLineBox = measureMultiLineObb(['·provenance'], 0, 0, 'start', 11, 14);
+    expect(multiABox!.halfH).toBeGreaterThan(singleLineBox.halfH);
+    expect(multiBBox!.halfH).toBeGreaterThan(singleLineBox.halfH);
+
+    expect(obbIntersects(seedBox!, bundleBox!, 0)).toBe(false);
+    expect(obbIntersects(multiABox!, multiBBox!, 0)).toBe(false);
+    assertZeroHardCollisions(res.labelBoxes, [seedNode, multiLineA, multiLineB]);
   });
 });
 
