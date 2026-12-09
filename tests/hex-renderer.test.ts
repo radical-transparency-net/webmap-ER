@@ -21,14 +21,17 @@ describe('60-deg Hex-Lace 5-Layer SVG Renderer', () => {
     const svg = renderHexLaceGraph(container, layout, { onNodeClick }, { theme: 'light', selectedNodeId: 'https://w3id.org/ro/crate/1.1' });
 
     expect(svg.querySelector('.hex-layer-zones polygon.zone-box')).not.toBeNull();
+    expect(svg.querySelector('.hex-layer-zones [data-zone-header]')).not.toBeNull();
     expect(svg.querySelector('defs mask#hex-mesh-mask')).not.toBeNull();
     expect(svg.querySelector('.hex-layer-mesh path.mesh-line')).not.toBeNull();
+    expect(svg.querySelector('.hex-layer-mesh polygon.hex-tier-ring')).not.toBeNull();
     expect(svg.querySelector('.hex-layer-edges path.transit-thread')).not.toBeNull();
     expect(svg.querySelector('.hex-layer-edges .transit-chevron')).not.toBeNull();
     expect(svg.querySelector('.hex-layer-edges circle.dock-bead')).not.toBeNull();
     expect(svg.querySelector('.hex-layer-nodes .hub-ring')).not.toBeNull();
     expect(svg.querySelector('.hex-layer-nodes .node-selected-halo')).not.toBeNull();
-    expect(svg.querySelector('.hex-layer-labels .rel-label-halo')).not.toBeNull();
+    expect(svg.querySelector('.hex-layer-labels [data-rel-bundle]')).not.toBeNull();
+    expect(svg.querySelector('.hex-layer-labels [data-seed-pill]')).not.toBeNull();
     expect(svg.querySelector('.hex-layer-labels .uri-label-halo')).not.toBeNull();
 
     const profileNode = svg.querySelector('[data-node-id="https://w3id.org/ro/crate/1.1"]') as SVGElement;
@@ -79,5 +82,17 @@ describe('60-deg Hex-Lace 5-Layer SVG Renderer', () => {
     const svgNull = renderHexLaceGraph(container, layout, {}, { highlightedPatternKey: null });
     expect(svgNull.querySelector('[data-zone-pattern="PT-05"]')?.getAttribute('opacity')).toBe('1');
     expect(svgNull.querySelector('[data-rel="service-desc"]')?.getAttribute('opacity')).toBe('1');
+
+    // Pattern header caps and bundles remain horizontal (zero rotate(...) on headers and edge pills)
+    const headers = Array.from(svgPt01.querySelectorAll('[data-zone-header]'));
+    expect(headers.length).toBeGreaterThan(0);
+    for (const h of headers) {
+      expect(h.getAttribute('transform')).not.toContain('rotate(');
+    }
+    const bundles = Array.from(svgPt01.querySelectorAll('[data-rel-bundle]'));
+    expect(bundles.length).toBeGreaterThan(0);
+    for (const b of bundles) {
+      expect(b.getAttribute('transform')).not.toContain('rotate(');
+    }
   });
 });

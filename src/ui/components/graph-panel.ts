@@ -4,7 +4,7 @@ import { generateTriageQuestions } from '../../core/triage/questions';
 import { subscribeTheme } from '../../core/theme/theme';
 import { buildHexTopologyLayout } from '../graph/hex-lace/topology-layout';
 import { renderHexLaceGraph } from '../graph/hex-lace/renderer';
-import { LINK_FAMILIES, HexTheme, PatternGroupKey } from '../graph/hex-lace/tokens';
+import { getPatternColor, HexTheme, PatternGroupKey } from '../graph/hex-lace/tokens';
 import { iconNetwork, iconZoomIn, iconZoomOut, iconMaximize } from '../icons';
 import { showToast } from './toast';
 
@@ -103,16 +103,21 @@ export function createGraphPanel(store: AppStore): HTMLElement {
       <div class="graph-canvas-container" id="graph-container"></div>
       <div class="graph-legend-bar" id="graph-legend-bar">
         ${layout.activePatterns.length > 0 ? layout.activePatterns.map(pat => {
-          const color = LINK_FAMILIES[pat.accentFamily][theme];
+          const color = getPatternColor(pat.patternKey, theme);
           const isActive = effectiveHighlight === pat.patternKey;
           return `
             <button class="legend-family-pill ${isActive ? 'active' : ''}" data-legend-pattern="${pat.patternKey}" aria-pressed="${isActive}" title="Click to isolate ${escapeHtml(pat.rtCode)} (${escapeHtml(pat.label)})">
               <span class="legend-swatch" style="background: ${color};"></span>
-              <span class="legend-name">${escapeHtml(pat.rtCode)} · ${escapeHtml(pat.label)}</span>
+              <span class="legend-name">${escapeHtml(pat.rtCode)} · ${escapeHtml(pat.headerLabel)}</span>
               <span class="legend-count tabular-numbers">${pat.count}${pat.missingCount > 0 ? `+${pat.missingCount}?` : ''}</span>
             </button>
           `;
         }).join('') : `<span class="legend-empty-hint">Enter a seed URI or prescribe relations to populate RT-Pattern zones.</span>`}
+        <div class="graph-track-key" aria-label="Track status key">
+          <span class="track-key-item"><i class="track-sample declared"></i>Declared</span>
+          <span class="track-key-item"><i class="track-sample inferred"></i>Missing</span>
+          <span class="track-key-item"><i class="track-sample transport"></i>Transport</span>
+        </div>
       </div>
     `;
 
@@ -150,8 +155,11 @@ export function createGraphPanel(store: AppStore): HTMLElement {
           } else if (nodeId === state.seedUri) {
             showToast('Seed Inspected', 'Inspecting root target seed resource.', 'info');
           } else {
-            const link = state.links.find(l => l.target === nodeId);
-            showToast('Node Inspected', `Inspecting rel="${link?.rel || 'node'}" in left panel.`, 'info');
+            const matchedNode = layout.nodes.find(n => n.id === nodeId);
+            const relSummary = matchedNode?.incomingRels?.length
+              ? matchedNode.incomingRels.join(', ')
+              : state.links.find(l => l.target === nodeId || matchedNode?.allTargetUris.includes(l.target))?.rel || 'node';
+            showToast('Node Inspected', `Inspecting rel="${relSummary}" in left panel.`, 'info');
           }
         },
         onNodeHover: (node, evt) => {
@@ -159,9 +167,16 @@ export function createGraphPanel(store: AppStore): HTMLElement {
             tooltip.style.display = 'none';
             return;
           }
+          const relHeading = node.isSeed
+            ? 'SEED INTERCHANGE HUB'
+            : node.incomingRels.length > 0
+              ? `rel=${node.incomingRels.join(', ')}`
+              : node.rel || node.stationType;
+          const aliasNote = node.allTargetUris.length > 1 ? `+${node.allTargetUris.length - 1} merged alias URI(s)` : '';
           tooltip.innerHTML = `
-            <div class="tooltip-rel">${node.isSeed ? 'SEED HUB' : escapeHtml(node.rel || node.stationType)}</div>
+            <div class="tooltip-rel">${escapeHtml(relHeading)}</div>
             <div class="tooltip-uri">${escapeHtml(node.fullUri)}</div>
+            ${aliasNote ? `<div class="tooltip-meta">${escapeHtml(aliasNote)}</div>` : ''}
             ${node.provenance ? `<div class="tooltip-meta">Provenance: ${escapeHtml(node.provenance)}</div>` : ''}
           `;
           tooltip.style.display = 'block';

@@ -1,7 +1,17 @@
-import { HEX_GRID_TOKENS, SURFACE_TOKENS, EDGE_STYLES, LINK_FAMILIES, HexTheme, PatternGroupKey, getRelationsForPattern } from './tokens';
+import {
+  HEX_GRID_TOKENS,
+  SURFACE_TOKENS,
+  EDGE_STYLES,
+  LINK_FAMILIES,
+  HexTheme,
+  PatternGroupKey,
+  getPatternColor,
+  getPatternOnAccent,
+  getRelationsForPattern
+} from './tokens';
 import { STATION_ICONS } from './icons';
-import { Point, fmt, hexToPx, pointyHexVertices } from './lattice';
-import { displayNodeLabel } from './label-placer';
+import { Point, fmt, hexToPx, pointyHexVertices, pointyHexRingVertices } from './lattice';
+import { measureZoneHeaderSize } from './label-placer';
 import { HexStationNode, HexTransitEdge, HexTopologyLayout } from './topology-layout';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
@@ -44,27 +54,31 @@ function buildCss(theme: HexTheme): string {
     `.canvas-bg { fill: ${surf.bg}; }`,
     `.mesh-line { fill: none; stroke: ${surf.mesh_stroke}; stroke-opacity: ${surf.mesh_opacity}; stroke-width: 0.7; stroke-linecap: round; stroke-linejoin: round; }`,
     `.mesh-pin { fill: ${surf.mesh_stroke}; fill-opacity: ${surf.mesh_pin_opacity}; }`,
-    `.zone-box { fill: ${surf.zone_fill}; fill-opacity: ${surf.zone_opacities[0]}; stroke: ${surf.zone_fill}; stroke-opacity: ${surf.zone_border_opacity}; stroke-dasharray: 5 4; stroke-width: 1.15; stroke-linejoin: round; }`,
-    `.zone-box.zone-highlighted { stroke-opacity: 0.55; stroke-width: 1.85; }`,
-    `.zone-tag-halo { font-family: ${sans}; font-size: 9.5px; font-weight: 700; letter-spacing: 0.08em; fill: none; stroke: ${surf.halo}; stroke-width: 3.5px; stroke-opacity: 0.75; stroke-linejoin: round; stroke-linecap: round; }`,
-    `.zone-tag { font-family: ${sans}; font-size: 9.5px; font-weight: 700; letter-spacing: 0.08em; fill: ${surf.muted}; }`,
+    `.hex-tier-ring { fill: none; stroke: ${surf.mesh_stroke}; stroke-opacity: ${theme === 'dark' ? '0.16' : '0.12'}; stroke-width: 1.05; stroke-dasharray: 4 6; }`,
+    `.zone-box { fill-opacity: ${theme === 'dark' ? '0.07' : '0.045'}; stroke-opacity: 0.36; stroke-dasharray: 6 4; stroke-width: 1.25; stroke-linejoin: round; }`,
+    `.zone-box.zone-highlighted { fill-opacity: ${theme === 'dark' ? '0.14' : '0.10'}; stroke-opacity: 0.88; stroke-dasharray: none; stroke-width: 2.1; }`,
+    `.zone-tag-cap-text { font-family: ${mono}; font-size: 9.5px; font-weight: 700; letter-spacing: 0.04em; text-anchor: middle; }`,
+    `.zone-tag { font-family: ${sans}; font-size: 10px; font-weight: 700; fill: ${surf.ink}; }`,
     `.node-hex { fill: ${surf.node_fill}; stroke: ${surf.node_rim}; stroke-width: 2.1; stroke-linejoin: round; }`,
-    `.node-hex-missing { fill: ${surf.node_fill}; fill-opacity: 0.72; stroke-width: 2.1; stroke-dasharray: 4 3; stroke-linejoin: round; }`,
+    `.node-hex-missing { fill: ${surf.node_fill}; fill-opacity: 0.78; stroke-width: 2.1; stroke-dasharray: 4 3; stroke-linejoin: round; }`,
     `.node-hex-deprecated { fill: ${surf.node_fill}; stroke: ${deprecatedCol}; stroke-width: 2.1; stroke-dasharray: 4 3; stroke-linejoin: round; }`,
-    `.hub-ring { fill: none; stroke: ${surf.node_rim}; stroke-width: 1.1; stroke-opacity: 0.65; stroke-linejoin: round; }`,
-    `.hub-pin { fill: ${surf.node_rim}; fill-opacity: 0.75; }`,
+    `.hub-ring { fill: none; stroke: ${surf.node_rim}; stroke-width: 2.4; stroke-opacity: 0.92; stroke-linejoin: round; }`,
+    `.hub-ring-halo { fill: none; stroke: ${surf.node_rim}; stroke-width: 1.1; stroke-opacity: 0.32; stroke-linejoin: round; }`,
+    `.hub-pin { fill: ${surf.node_rim}; fill-opacity: 0.85; }`,
     `.icon-stroke { fill: none; stroke: ${surf.node_rim}; stroke-linecap: round; stroke-linejoin: round; }`,
     `.icon-fill { fill: ${surf.node_rim}; }`,
     `.uri-label-halo { font-family: ${mono}; font-size: 11px; font-weight: 600; fill: none; stroke: ${surf.halo}; stroke-width: 4.8px; stroke-linejoin: round; stroke-linecap: round; }`,
     `.uri-label { font-family: ${mono}; font-size: 11px; font-weight: 600; fill: ${surf.ink}; }`,
-    `.rel-label-halo { font-family: ${mono}; font-size: 10px; font-weight: 700; fill: none; stroke: ${surf.halo}; stroke-width: 4.3px; stroke-linejoin: round; stroke-linecap: round; }`,
-    `.rel-label { font-family: ${mono}; font-size: 10px; font-weight: 700; }`,
+    `.seed-pill-bg { fill: ${surf.card_bg}; stroke: ${surf.node_rim}; stroke-width: 1.6; }`,
+    `.seed-pill-text { font-family: ${mono}; font-size: 12px; font-weight: 700; fill: ${surf.ink}; text-anchor: middle; }`,
+    `.rel-bundle-pill-bg { fill: ${surf.card_bg}; stroke-width: 1.25; }`,
+    `.rel-bundle-pill-text { font-family: ${mono}; font-size: 10px; font-weight: 700; text-anchor: middle; }`,
     `.node-badge-bg { fill: ${surf.ink}; }`,
     `.node-badge-text { font-family: ${mono}; font-size: 9px; font-weight: 700; fill: ${surf.node_fill}; text-anchor: middle; }`
   ].join('\n');
 }
 
-function appendTullegrondMesh(meshLayer: SVGElement, bounds: HexTopologyLayout['bounds']): void {
+function appendTullegrondMesh(meshLayer: SVGElement, bounds: HexTopologyLayout['bounds'], hopRings: number[]): void {
   const gridR = HEX_GRID_TOKENS.r;
   const dx = Math.sqrt(3) * gridR;
   const dy = 1.5 * gridR;
@@ -76,7 +90,6 @@ function appendTullegrondMesh(meshLayer: SVGElement, bounds: HexTopologyLayout['
   const seen = new Set<string>();
   const cmds: string[] = [];
   const pins = new Map<string, Point>();
-
   const vKey = (p: Point) => `${Math.round(p[0] * 10)},${Math.round(p[1] * 10)}`;
 
   for (let r = rMin; r <= rMax; r++) {
@@ -105,6 +118,11 @@ function appendTullegrondMesh(meshLayer: SVGElement, bounds: HexTopologyLayout['
     pinGroup.appendChild(el('circle', { class: 'mesh-pin', cx: fmt(vx), cy: fmt(vy), r: '1.05' }));
   });
   meshLayer.appendChild(pinGroup);
+
+  for (const ringR of hopRings) {
+    const pts = pointyHexRingVertices(ringR).map(([x, y]) => `${fmt(x)},${fmt(y)}`).join(' ');
+    meshLayer.appendChild(el('polygon', { class: 'hex-tier-ring', points: pts }));
+  }
 }
 
 function appendChevrons(
@@ -189,49 +207,65 @@ export function renderHexLaceGraph(
   defs.appendChild(mask);
   svg.appendChild(defs);
 
-  // Viewport group (targeted by pan/zoom transforms)
   const viewport = el('g', { class: 'hex-viewport', id: 'hex-viewport' });
-
-  // Background fill
   viewport.appendChild(el('rect', { class: 'canvas-bg', x: minX - 400, y: minY - 400, width: width + 800, height: height + 800 }));
 
-  // L0 — Monochrome Honeycomb Zones
+  // L0 — Pattern-Colored Honeycomb Zones & Horizontal Two-Part Headers
   const zoneLayer = el('g', { class: 'hex-layer-zones' });
   for (const z of layout.zones) {
     const isZoneHighlighted = hasActiveHighlight && z.patternKey === rawHighlight;
     const dimmed = hasActiveHighlight && !isZoneHighlighted;
+    const patColor = getPatternColor(z.patternKey, theme);
+    const onAccent = getPatternOnAccent(z.patternKey, theme);
+
     const zg = el('g', {
       'data-zone-pattern': z.patternKey,
       'data-zone-family': z.familyKey,
       opacity: dimmed ? '0.3' : '1'
     });
     const ptsStr = z.points.map(([x, y]) => `${fmt(x)},${fmt(y)}`).join(' ');
-    zg.appendChild(el('polygon', {
-      class: isZoneHighlighted ? 'zone-box zone-highlighted' : 'zone-box',
-      points: ptsStr
-    }));
+    zg.appendChild(
+      el('polygon', {
+        class: isZoneHighlighted ? 'zone-box zone-highlighted' : 'zone-box',
+        points: ptsStr,
+        fill: patColor,
+        stroke: patColor
+      })
+    );
 
-    const transform = `translate(${fmt(z.labelPos[0])}, ${fmt(z.labelPos[1])}) rotate(${fmt(z.labelAngle)})`;
-    const haloT = el('text', { class: 'zone-tag-halo', 'text-anchor': z.labelAnchor, transform });
-    haloT.textContent = z.label;
-    const fgT = el('text', { class: 'zone-tag', 'text-anchor': z.labelAnchor, transform });
-    fgT.textContent = z.label;
-    zg.appendChild(haloT);
-    zg.appendChild(fgT);
+    const dims = measureZoneHeaderSize(z.rtCode, z.headerLabel);
+    const w = z.headerWidth || dims.width;
+    const h = z.headerHeight || dims.height;
+    const capW = dims.capWidth;
+    const hg = el('g', {
+      'data-zone-header': z.patternKey,
+      transform: `translate(${fmt(z.labelPos[0])}, ${fmt(z.labelPos[1])})`
+    });
+    hg.appendChild(el('rect', { x: fmt(-w * 0.5), y: fmt(-h * 0.5), width: fmt(w), height: fmt(h), rx: '5', fill: surf.card_bg, stroke: patColor, 'stroke-width': '1.25' }));
+    hg.appendChild(el('rect', { x: fmt(-w * 0.5), y: fmt(-h * 0.5), width: fmt(capW), height: fmt(h), rx: '5', fill: patColor }));
+    const capTxt = el('text', { class: 'zone-tag-cap-text', x: fmt(-w * 0.5 + capW * 0.5), y: '3.4', fill: onAccent });
+    capTxt.textContent = z.rtCode;
+    hg.appendChild(capTxt);
+    const bodyTxt = el('text', { class: 'zone-tag', x: fmt(-w * 0.5 + capW + (w - capW) * 0.5), y: '3.5', 'text-anchor': 'middle' });
+    bodyTxt.textContent = z.headerLabel;
+    hg.appendChild(bodyTxt);
+    zg.appendChild(hg);
     zoneLayer.appendChild(zg);
   }
   viewport.appendChild(zoneLayer);
 
-  // L1 — Ghosted Tullegrond Backdrop
+  // L1 — Ghosted Tullegrond Backdrop & Concentric Hexagonal Hop Tiers
   const meshLayer = el('g', { class: 'hex-layer-mesh', mask: 'url(#hex-mesh-mask)', 'pointer-events': 'none' });
-  appendTullegrondMesh(meshLayer, layout.bounds);
+  appendTullegrondMesh(meshLayer, layout.bounds, layout.hopRings);
   viewport.appendChild(meshLayer);
 
-  // L2 — Transit Threads, Chevrons & Docking Beads
+  // L2 — Pattern-Colored Metro Tracks, Chevrons & Docking Beads
   const edgeLayer = el('g', { class: 'hex-layer-edges' });
   for (const edge of layout.edges) {
-    const fam = LINK_FAMILIES[edge.familyKey];
-    const color = fam[theme];
+    const color =
+      edge.style === 'deprecated'
+        ? LINK_FAMILIES.deprecated[theme]
+        : getPatternColor(edge.patternKey, theme);
     const st = EDGE_STYLES[edge.style];
     const dimmed = hasActiveHighlight && !edgeHighlighted(edge);
 
@@ -263,7 +297,7 @@ export function renderHexLaceGraph(
         class: 'dock-bead',
         cx: fmt(edge.dockPoint[0]),
         cy: fmt(edge.dockPoint[1]),
-        r: '2.7',
+        r: '2.9',
         fill: color,
         opacity: fmt(st.opacity)
       })
@@ -277,10 +311,14 @@ export function renderHexLaceGraph(
   }
   viewport.appendChild(edgeLayer);
 
-  // L3 — Hexagonal Stations & Glyphs
+  // L3 — Enlarged Interchange Hub & Pointy-Top Hex Stations
   const nodeLayer = el('g', { class: 'hex-layer-nodes' });
   for (const node of layout.nodes) {
-    const isSelected = !!options.selectedNodeId && (options.selectedNodeId === node.id || (!!node.rel && options.selectedNodeId === `ghost-${node.rel}`));
+    const isSelected = !!options.selectedNodeId && (
+      options.selectedNodeId === node.id ||
+      node.allTargetUris.includes(options.selectedNodeId) ||
+      (!!node.rel && options.selectedNodeId === `ghost-${node.rel}`)
+    );
     const dimmed = hasActiveHighlight && !isNodeHighlighted(node);
     const r = node.style === 'hub' ? HEX_GRID_TOKENS.hub_r : HEX_GRID_TOKENS.node_r;
     const pts = pointyHexVertices(0, 0, r).map(([x, y]) => `${fmt(x)},${fmt(y)}`).join(' ');
@@ -301,7 +339,7 @@ export function renderHexLaceGraph(
           class: 'node-selected-halo',
           points: haloPts,
           fill: 'none',
-          stroke: node.isGhost ? LINK_FAMILIES.structure[theme] : LINK_FAMILIES.conformity[theme],
+          stroke: node.patternKey !== 'hub' ? getPatternColor(node.patternKey, theme) : surf.node_rim,
           'stroke-width': '2.4',
           'stroke-dasharray': '4 2'
         })
@@ -309,18 +347,20 @@ export function renderHexLaceGraph(
     }
 
     if (node.style === 'hub') {
+      const haloRingPts = pointyHexVertices(0, 0, HEX_GRID_TOKENS.hub_outer_r + 3.5).map(([x, y]) => `${fmt(x)},${fmt(y)}`).join(' ');
+      ng.appendChild(el('polygon', { class: 'hub-ring-halo', points: haloRingPts }));
       const outerVerts = pointyHexVertices(0, 0, HEX_GRID_TOKENS.hub_outer_r);
       ng.appendChild(el('polygon', { class: 'hub-ring', points: outerVerts.map(([x, y]) => `${fmt(x)},${fmt(y)}`).join(' ') }));
       outerVerts.forEach(([px, py]) => {
-        ng.appendChild(el('circle', { class: 'hub-pin', cx: fmt(px), cy: fmt(py), r: '1.6' }));
+        ng.appendChild(el('circle', { class: 'hub-pin', cx: fmt(px), cy: fmt(py), r: '2.0' }));
       });
     }
 
     const hexAttrs: Record<string, string> = { points: pts };
     if (node.style === 'missing') {
-      const famColor = node.familyKey !== 'hub' ? LINK_FAMILIES[node.familyKey][theme] : surf.node_rim;
+      const patColor = node.patternKey !== 'hub' ? getPatternColor(node.patternKey, theme) : surf.node_rim;
       hexAttrs.class = 'node-hex-missing';
-      hexAttrs.stroke = famColor;
+      hexAttrs.stroke = patColor;
     } else if (node.style === 'deprecated') {
       hexAttrs.class = 'node-hex-deprecated';
     } else {
@@ -328,7 +368,7 @@ export function renderHexLaceGraph(
     }
     ng.appendChild(el('polygon', hexAttrs));
 
-    const iconGroup = el('g', { opacity: node.style === 'missing' ? '0.55' : node.style === 'deprecated' ? '0.46' : '1' });
+    const iconGroup = el('g', { opacity: node.style === 'missing' ? '0.6' : node.style === 'deprecated' ? '0.46' : '1' });
     iconGroup.innerHTML = STATION_ICONS[node.stationType] || STATION_ICONS.resource;
     ng.appendChild(iconGroup);
 
@@ -346,27 +386,43 @@ export function renderHexLaceGraph(
       ng.addEventListener('mouseenter', e => callbacks.onNodeHover?.(node, e as MouseEvent));
       ng.addEventListener('mouseleave', () => callbacks.onNodeHover?.(null));
     }
-
     nodeLayer.appendChild(ng);
   }
   viewport.appendChild(nodeLayer);
 
-  // L4 — Haloed Labels
+  // L4 — Horizontal Bundle Pills, Seed Hub Pill & Multi-Line Station Labels
   const labelLayer = el('g', { class: 'hex-layer-labels', 'pointer-events': 'none' });
-  for (const edge of layout.edges) {
-    const fam = LINK_FAMILIES[edge.familyKey];
-    const color = fam[theme];
-    const st = EDGE_STYLES[edge.style];
-    const dimmed = hasActiveHighlight && !edgeHighlighted(edge);
-    const transform = `translate(${fmt(edge.labelPos[0])}, ${fmt(edge.labelPos[1])}) rotate(${fmt(edge.labelAngle)})`;
+  for (const bundle of layout.edgeBundles) {
+    const color =
+      bundle.style === 'deprecated'
+        ? LINK_FAMILIES.deprecated[theme]
+        : getPatternColor(bundle.patternKey, theme);
+    const st = EDGE_STYLES[bundle.style];
+    const relActive =
+      !hasActiveHighlight ||
+      bundle.patternKey === rawHighlight ||
+      sharedRels.has(bundle.rel.trim().toLowerCase());
 
-    const lg = el('g', { 'data-rel-label': edge.rel, opacity: dimmed ? '0.22' : fmt(st.label_opacity) });
-    const hTxt = el('text', { class: 'rel-label-halo', 'text-anchor': 'middle', transform });
-    hTxt.textContent = edge.labelText;
-    const fTxt = el('text', { class: 'rel-label', 'text-anchor': 'middle', fill: color, transform });
-    fTxt.textContent = edge.labelText;
-    lg.appendChild(hTxt);
-    lg.appendChild(fTxt);
+    const lg = el('g', {
+      'data-rel-bundle': bundle.id,
+      'data-rel-label': bundle.rel,
+      transform: `translate(${fmt(bundle.labelPos[0])}, ${fmt(bundle.labelPos[1])})`,
+      opacity: !relActive ? '0.22' : fmt(st.label_opacity)
+    });
+    const rectAttrs: Record<string, string | number> = {
+      class: 'rel-bundle-pill-bg',
+      x: fmt(-bundle.pillWidth * 0.5),
+      y: fmt(-bundle.pillHeight * 0.5),
+      width: fmt(bundle.pillWidth),
+      height: fmt(bundle.pillHeight),
+      rx: fmt(bundle.pillHeight * 0.5),
+      stroke: color
+    };
+    if (bundle.isGhost) rectAttrs['stroke-dasharray'] = '4 3';
+    lg.appendChild(el('rect', rectAttrs));
+    const txt = el('text', { class: 'rel-bundle-pill-text rel-label', x: '0', y: '3.4', fill: color });
+    txt.textContent = bundle.labelText;
+    lg.appendChild(txt);
     labelLayer.appendChild(lg);
   }
 
@@ -374,13 +430,37 @@ export function renderHexLaceGraph(
     const dimmed = hasActiveHighlight && !isNodeHighlighted(node);
     const lx = node.x + node.labelOffset[0];
     const ly = node.y + node.labelOffset[1];
-    const display = displayNodeLabel(node.label);
+    const lines = node.labelLines && node.labelLines.length > 0 ? node.labelLines : [node.label];
+
+    if (node.isSeed) {
+      const seedText = lines.join(' ');
+      const pillW = Math.max(84, seedText.length * 7.8 + 24);
+      const pillH = 24;
+      const sg = el('g', {
+        'data-seed-pill': node.id,
+        'data-node-label': node.id,
+        transform: `translate(${fmt(lx)}, ${fmt(ly)})`,
+        opacity: '1'
+      });
+      sg.appendChild(el('rect', { class: 'seed-pill-bg', x: fmt(-pillW * 0.5), y: fmt(-pillH * 0.5), width: fmt(pillW), height: fmt(pillH), rx: '8' }));
+      const stTxt = el('text', { class: 'seed-pill-text', x: '0', y: '4.2' });
+      stTxt.textContent = seedText;
+      sg.appendChild(stTxt);
+      labelLayer.appendChild(sg);
+      continue;
+    }
 
     const lg = el('g', { 'data-node-label': node.id, opacity: dimmed ? '0.28' : '1' });
     const hTxt = el('text', { class: 'uri-label-halo', x: fmt(lx), y: fmt(ly), 'text-anchor': node.labelAnchor });
-    hTxt.textContent = display;
     const fTxt = el('text', { class: 'uri-label', x: fmt(lx), y: fmt(ly), 'text-anchor': node.labelAnchor });
-    fTxt.textContent = display;
+    lines.forEach((line, idx) => {
+      const hSpan = el('tspan', { x: fmt(lx), dy: idx === 0 ? '0' : '14' });
+      hSpan.textContent = line;
+      hTxt.appendChild(hSpan);
+      const fSpan = el('tspan', { x: fmt(lx), dy: idx === 0 ? '0' : '14' });
+      fSpan.textContent = line;
+      fTxt.appendChild(fSpan);
+    });
     lg.appendChild(hTxt);
     lg.appendChild(fTxt);
     labelLayer.appendChild(lg);

@@ -183,4 +183,25 @@ describe('Graph Visualizer Model', () => {
     store.setActivePatternId('ALL');
     expect(snapshot()).toEqual(initial);
   });
+
+  it('renders inline Track Status Key and merged station incoming rels in hover tooltip', () => {
+    const store = new AppStore();
+    store.setSeedUri('https://example.org/arms-mbon');
+    store.answerQuestionWithProvenance('q1', 'alternate', 'http://example.org/arms-mbon.jsonld/', 'HUMAN');
+    store.answerQuestionWithProvenance('q2', 'describedby', 'https://example.org/arms-mbon.jsonld', 'HUMAN');
+
+    const panel = createGraphPanel(store);
+    const trackKey = panel.querySelector('.graph-track-key');
+    expect(trackKey).not.toBeNull();
+    expect(trackKey?.textContent).toContain('Declared');
+    expect(trackKey?.textContent).toContain('Missing');
+    expect(trackKey?.textContent).toContain('Transport');
+
+    const mergedNode = panel.querySelector('[data-node-id="https://example.org/arms-mbon.jsonld"]') as SVGElement;
+    expect(mergedNode).not.toBeNull();
+    mergedNode.dispatchEvent(new MouseEvent('mouseenter', { bubbles: false, clientX: 40, clientY: 50 }));
+    const tooltip = panel.querySelector('.graph-tooltip') as HTMLElement;
+    expect(tooltip.textContent).toContain('alternate');
+    expect(tooltip.textContent).toContain('describedby');
+  });
 });
