@@ -14,13 +14,13 @@ import {
 import { STATION_ICONS, inferStationType } from '../src/ui/graph/hex-lace/icons';
 
 describe('60-deg Hex-Lace Tokens & Icons', () => {
-  it('matches canonical PR #1 grid and surface tokens', () => {
+  it('matches upgraded metro-rhythm grid and surface tokens', () => {
     expect(HEX_GRID_TOKENS.r).toBe(26.0);
     expect(HEX_GRID_TOKENS.node_r).toBe(18.5);
-    expect(HEX_GRID_TOKENS.hub_r).toBe(21.5);
-    expect(HEX_GRID_TOKENS.hub_outer_r).toBe(26.0);
-    expect(HEX_GRID_TOKENS.lane_step).toBe(9.5);
-    expect(HEX_GRID_TOKENS.fillet_r).toBe(14.0);
+    expect(HEX_GRID_TOKENS.hub_r).toBe(26.0);
+    expect(HEX_GRID_TOKENS.hub_outer_r).toBe(34.0);
+    expect(HEX_GRID_TOKENS.lane_step).toBe(13.5);
+    expect(HEX_GRID_TOKENS.fillet_r).toBe(16.0);
     expect(HEX_GRID_TOKENS.chevron_step).toBe(45.0);
     expect(SURFACE_TOKENS.light.bg).toBe('#ffffff');
     expect(SURFACE_TOKENS.light.ink).toBe('#0b1c30');
@@ -106,5 +106,39 @@ describe('60-deg Hex-Lace Tokens & Icons', () => {
     expect(pt01Rels.has('describedby')).toBe(true);
     expect(pt01Rels.has('type')).toBe(true);
     expect(getRelationsForPattern('ALL').size).toBe(0);
+  });
+
+  it('assigns distinct WCAG-AA+ metro-line colors and inverse cap text per RT-Pattern', async () => {
+    const { getPatternColor, getPatternOnAccent } = await import('../src/ui/graph/hex-lace/tokens');
+    const relLum = (hex: string): number => {
+      const nums = [1, 3, 5].map(i => {
+        const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+        return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+      });
+      return 0.2126 * nums[0] + 0.7152 * nums[1] + 0.0722 * nums[2];
+    };
+    const contrast = (a: string, b: string): number => {
+      const l1 = Math.max(relLum(a), relLum(b));
+      const l2 = Math.min(relLum(a), relLum(b));
+      return (l1 + 0.05) / (l2 + 0.05);
+    };
+
+    const lightColors = PATTERN_GROUP_ORDER.map(k => getPatternColor(k, 'light'));
+    const darkColors = PATTERN_GROUP_ORDER.map(k => getPatternColor(k, 'dark'));
+    expect(new Set(lightColors).size).toBe(10);
+    expect(new Set(darkColors).size).toBe(10);
+
+    for (const k of PATTERN_GROUP_ORDER) {
+      expect(PATTERN_GROUPS[k].headerLabel.length).toBeGreaterThan(2);
+      const cLight = getPatternColor(k, 'light');
+      const onLight = getPatternOnAccent(k, 'light');
+      expect(contrast(cLight, '#ffffff')).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(cLight, onLight)).toBeGreaterThanOrEqual(4.5);
+
+      const cDark = getPatternColor(k, 'dark');
+      const onDark = getPatternOnAccent(k, 'dark');
+      expect(contrast(cDark, '#0b1c30')).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(cDark, onDark)).toBeGreaterThanOrEqual(4.5);
+    }
   });
 });

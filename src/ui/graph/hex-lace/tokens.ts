@@ -19,10 +19,10 @@ export type EdgeStyleKey = 'declared' | 'inferred' | 'transport' | 'deprecated';
 export const HEX_GRID_TOKENS = {
   r: 26.0,
   node_r: 18.5,
-  hub_r: 21.5,
-  hub_outer_r: 26.0,
-  lane_step: 9.5,
-  fillet_r: 14.0,
+  hub_r: 26.0,
+  hub_outer_r: 34.0,
+  lane_step: 13.5,
+  fillet_r: 16.0,
   chevron_step: 45.0
 } as const;
 
@@ -248,8 +248,11 @@ export interface PatternGroupDef {
   key: PatternGroupKey;
   rtCode: string;
   label: string;
+  headerLabel: string;
   shortLabel: string;
   accentFamily: LinkFamilyKey;
+  color: { light: string; dark: string };
+  onAccent: { light: string; dark: string };
 }
 
 export const PATTERN_GROUP_ORDER: PatternGroupKey[] = [
@@ -270,71 +273,101 @@ export const PATTERN_GROUPS: Record<PatternGroupKey, PatternGroupDef> = {
     key: 'PT-01',
     rtCode: 'RT-P01',
     label: 'Profile Conformity',
+    headerLabel: 'Profiles',
     shortLabel: 'RT-P01 · PROFILE CONFORMITY',
-    accentFamily: 'conformity'
+    accentFamily: 'conformity',
+    color: { light: '#1d4ed8', dark: '#60a5fa' },
+    onAccent: { light: '#ffffff', dark: '#081426' }
   },
   'PT-02': {
     key: 'PT-02',
     rtCode: 'RT-P02',
     label: 'Profile Composition',
+    headerLabel: 'Composition',
     shortLabel: 'RT-P02 · PROFILE COMPOSITION',
-    accentFamily: 'conformity'
+    accentFamily: 'conformity',
+    color: { light: '#6d28d9', dark: '#a78bfa' },
+    onAccent: { light: '#ffffff', dark: '#081426' }
   },
   'PT-03': {
     key: 'PT-03',
     rtCode: 'RT-P03',
     label: 'Content Negotiation',
+    headerLabel: 'Content Neg.',
     shortLabel: 'RT-P03 · CONTENT NEGOTIATION',
-    accentFamily: 'conneg'
+    accentFamily: 'conneg',
+    color: { light: '#0e7490', dark: '#22d3ee' },
+    onAccent: { light: '#ffffff', dark: '#081426' }
   },
   'PT-04': {
     key: 'PT-04',
     rtCode: 'RT-P04',
     label: 'Direct Metadata',
+    headerLabel: 'Metadata',
     shortLabel: 'RT-P04 · DIRECT METADATA',
-    accentFamily: 'description'
+    accentFamily: 'description',
+    color: { light: '#047857', dark: '#34d399' },
+    onAccent: { light: '#ffffff', dark: '#081426' }
   },
   'PT-05': {
     key: 'PT-05',
     rtCode: 'RT-P05',
     label: 'Subsetting API',
+    headerLabel: 'Subsetting API',
     shortLabel: 'RT-P05 · SUBSETTING API',
-    accentFamily: 'description'
+    accentFamily: 'description',
+    color: { light: '#b45309', dark: '#fbbf24' },
+    onAccent: { light: '#ffffff', dark: '#081426' }
   },
   'PT-06': {
     key: 'PT-06',
     rtCode: 'RT-P06',
     label: 'Hostwide Discovery',
+    headerLabel: 'Discovery',
     shortLabel: 'RT-P06 · HOSTWIDE DISCOVERY',
-    accentFamily: 'transport'
+    accentFamily: 'transport',
+    color: { light: '#a21caf', dark: '#e879f9' },
+    onAccent: { light: '#ffffff', dark: '#081426' }
   },
   'PT-07': {
     key: 'PT-07',
     rtCode: 'RT-P07',
     label: 'Catalog Assistance',
+    headerLabel: 'Catalog',
     shortLabel: 'RT-P07 · CATALOG ASSISTANCE',
-    accentFamily: 'structure'
+    accentFamily: 'structure',
+    color: { light: '#c2410c', dark: '#fb923c' },
+    onAccent: { light: '#ffffff', dark: '#081426' }
   },
   'PT-08': {
     key: 'PT-08',
     rtCode: 'RT-P08',
     label: 'Large Linksets',
+    headerLabel: 'Linksets',
     shortLabel: 'RT-P08 · LARGE LINKSETS',
-    accentFamily: 'discovery'
+    accentFamily: 'discovery',
+    color: { light: '#0f766e', dark: '#2dd4bf' },
+    onAccent: { light: '#ffffff', dark: '#081426' }
   },
   'PT-09': {
     key: 'PT-09',
     rtCode: 'RT-P09',
     label: 'Release Linking',
+    headerLabel: 'Releases',
     shortLabel: 'RT-P09 · RELEASE LINKING',
-    accentFamily: 'lifecycle'
+    accentFamily: 'lifecycle',
+    color: { light: '#be123c', dark: '#fb7185' },
+    onAccent: { light: '#ffffff', dark: '#081426' }
   },
   OTHER: {
     key: 'OTHER',
     rtCode: 'OTHER',
     label: 'Other Relations',
+    headerLabel: 'Other Links',
     shortLabel: 'OTHER RELATIONS',
-    accentFamily: 'other'
+    accentFamily: 'other',
+    color: { light: '#475569', dark: '#94a3b8' },
+    onAccent: { light: '#ffffff', dark: '#081426' }
   }
 };
 
@@ -389,4 +422,14 @@ export function getRelationsForPattern(patternId: string): Set<string> {
   return new Set(
     [...def.requiredRelations, ...def.recommendedRelations].map(r => r.toLowerCase().trim())
   );
+}
+
+/** Return the WCAG-checked stroke/fill color for an RT-Pattern metro line. */
+export function getPatternColor(key: PatternGroupKey, theme: HexTheme): string {
+  return (PATTERN_GROUPS[key] || PATTERN_GROUPS.OTHER).color[theme];
+}
+
+/** Return the accessible foreground text color rendered inside a solid RT-Pattern badge cap. */
+export function getPatternOnAccent(key: PatternGroupKey, theme: HexTheme): string {
+  return (PATTERN_GROUPS[key] || PATTERN_GROUPS.OTHER).onAccent[theme];
 }
