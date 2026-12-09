@@ -298,4 +298,65 @@ describe('Triage Panel Telemetry HUD & Questionnaire', () => {
       fetchSpy.mockRestore();
     }
   });
+
+  it('should display all incoming rel badges and merged alias URIs in Node Inspector and update both on #btn-inspector-save', () => {
+    const store = new AppStore();
+    store.setSeedUri('https://vliz.be/arms-mbon');
+    store.answerQuestionWithProvenance('q1', 'alternate', 'http://vliz.be/arms-mbon.jsonld/', 'AUTO_LINK_HEADER');
+    store.answerQuestionWithProvenance('q2', 'describedby', 'https://vliz.be/arms-mbon.jsonld', 'AUTO_HTML_LINK');
+    store.answerQuestionWithProvenance('q3', 'alternate', 'https://vliz.be/other.xml', 'HUMAN');
+    const panel = createTriagePanel(store);
+
+    store.setSelectedNode('https://vliz.be/arms-mbon.jsonld');
+
+    const inspector = panel.querySelector('.node-inspector-card');
+    expect(inspector).not.toBeNull();
+    const titleText = inspector!.querySelector('.card-title')?.textContent || '';
+    expect(titleText).toContain('Inspected Node:');
+    expect(titleText).toContain('rel="alternate"');
+    expect(titleText).toContain('rel="describedby"');
+    const badges = Array.from(inspector!.querySelectorAll('.hud-condition-badge')).map(el => el.textContent?.trim());
+    expect(badges).toContain('rel="alternate"');
+    expect(badges).toContain('rel="describedby"');
+    expect(inspector!.textContent).toContain('Merged URIs:');
+    expect(inspector!.textContent).toContain('http://vliz.be/arms-mbon.jsonld/');
+    expect(inspector!.textContent).toContain('https://vliz.be/arms-mbon.jsonld');
+
+    const input = panel.querySelector('#inspector-uri-input') as HTMLInputElement | null;
+    const saveBtn = panel.querySelector('#btn-inspector-save') as HTMLButtonElement | null;
+    expect(input).not.toBeNull();
+    expect(saveBtn).not.toBeNull();
+
+    if (input) input.value = 'https://vliz.be/arms-mbon-v2.jsonld';
+    saveBtn?.click();
+
+    const links = store.getState().links;
+    expect(links.length).toBe(3);
+    expect(links.some(l => l.rel === 'alternate' && l.target === 'https://vliz.be/arms-mbon-v2.jsonld')).toBe(true);
+    expect(links.some(l => l.rel === 'describedby' && l.target === 'https://vliz.be/arms-mbon-v2.jsonld')).toBe(true);
+    expect(links.some(l => l.rel === 'alternate' && l.target === 'https://vliz.be/other.xml')).toBe(true);
+    expect(links.some(l => l.target === 'http://vliz.be/arms-mbon.jsonld/' || l.target === 'https://vliz.be/arms-mbon.jsonld')).toBe(false);
+    expect(store.getState().ui.selectedNodeId).toBe('https://vliz.be/arms-mbon-v2.jsonld');
+  });
+
+  it('should remove all canonical alias links of a merged station via #btn-inspector-remove while preserving unrelated siblings', () => {
+    const store = new AppStore();
+    store.setSeedUri('https://vliz.be/arms-mbon');
+    store.answerQuestionWithProvenance('q1', 'alternate', 'http://vliz.be/arms-mbon.jsonld/', 'AUTO_LINK_HEADER');
+    store.answerQuestionWithProvenance('q2', 'describedby', 'https://vliz.be/arms-mbon.jsonld', 'AUTO_HTML_LINK');
+    store.answerQuestionWithProvenance('q3', 'alternate', 'https://vliz.be/other.xml', 'HUMAN');
+    const panel = createTriagePanel(store);
+
+    store.setSelectedNode('https://vliz.be/arms-mbon.jsonld');
+
+    const removeBtn = panel.querySelector('#btn-inspector-remove') as HTMLButtonElement | null;
+    expect(removeBtn).not.toBeNull();
+    removeBtn?.click();
+
+    const links = store.getState().links;
+    expect(links.length).toBe(1);
+    expect(links[0].target).toBe('https://vliz.be/other.xml');
+    expect(links[0].rel).toBe('alternate');
+    expect(store.getState().ui.selectedNodeId).toBeNull();
+  });
 });

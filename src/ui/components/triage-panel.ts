@@ -1,4 +1,5 @@
 import { AppStore } from '../../core/state/store';
+import { DiscoveredLink } from '../../core/wrx/types';
 import { evaluateHealthAndGaps, evaluatePatternScore } from '../../core/triage/diagnostics';
 import { generateTriageQuestions, buildQuestionForRelation } from '../../core/triage/questions';
 import { extractResourceLinks } from '../../core/wrx/extractor';
@@ -9,6 +10,7 @@ import { buildIntakeQuestions } from '../../core/triage/intake-model';
 import { generateSitemapXml } from '../../core/export/sitemap';
 import { RT_PATTERNS, getPatternById } from '../../core/rt/patterns';
 import { renderInlinePatternGuide, createPatternDocsModal } from './pattern-docs';
+import { canonicalizeStationUri } from '../graph/hex-lace/uri-labels';
 import { showToast } from './toast';
 import {
   iconInfo,
@@ -28,6 +30,18 @@ function escapeHtml(str: string): string {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
+}
+
+/** Resolve all discovered links belonging to the same canonical merged station as selectedNodeId. */
+function findMergedStationLinks(links: DiscoveredLink[], selectedNodeId: string | null): DiscoveredLink[] {
+  if (!selectedNodeId || selectedNodeId.startsWith('ghost-')) {
+    return [];
+  }
+  const selectedKey = canonicalizeStationUri(selectedNodeId).key;
+  if (!selectedKey) {
+    return [];
+  }
+  return links.filter(l => canonicalizeStationUri(l.target).key === selectedKey);
 }
 
 export function createTriagePanel(
@@ -618,7 +632,8 @@ export function createTriagePanel(
         <!-- Active Questionnaire, Node Inspector, or Healthy State -->
         ${(() => {
           const selectedNodeId = state.ui.selectedNodeId;
-          const inspectedLink = selectedNodeId ? state.links.find(l => l.target === selectedNodeId) : null;
+          const matchedLinks = findMergedStationLinks(state.links, selectedNodeId);
+          const inspectedLink = matchedLinks.find(l => l.target === selectedNodeId) || matchedLinks[0] || null;
           const isInspectingSeed = selectedNodeId ? (selectedNodeId === state.seedUri || selectedNodeId === 'https://example.org/resource') : false;
           const ghostRelMatch = selectedNodeId && selectedNodeId.startsWith('ghost-') ? selectedNodeId.replace('ghost-', '') : null;
 
@@ -657,29 +672,54 @@ export function createTriagePanel(
           }
 
           if (inspectedLink) {
-            const linkProv = state.provenanceHistory.find(p => p.rel.toLowerCase() === inspectedLink.rel.toLowerCase());
+            const incomingRels = Array.from(new Set(matchedLinks.map(l => l.rel))).sort();
+            const mergedUris = Array.from(new Set(matchedLinks.map(l => l.target)));
+            const escapedRelBadges = incomingRels
+              .map(rel => `<span class="hud-condition-badge status-healthy">rel="${escapeHtml(rel)}"</span>`)
+              .join('');
+            const escapedRelSummary = incomingRels.map(rel => `rel="${escapeHtml(rel)}"`).join(', ');
+            const matchedProvs = matchedLinks.map(l => ({
+              link: l,
+              prov:
+                state.provenanceHistory.find(
+                  p => p.targetUri === l.target && p.rel.toLowerCase() === l.rel.toLowerCase()
+                ) || state.provenanceHistory.find(p => p.rel.toLowerCase() === l.rel.toLowerCase())
+            }));
+            const matchedSources = Array.from(new Set(matchedProvs.map(m => m.prov?.source || m.link.source)));
+            const matchedEvidences = Array.from(
+              new Set(matchedProvs.map(m => m.prov?.evidence).filter((ev): ev is string => Boolean(ev)))
+            );
+
             return `
               <div class="card node-inspector-card" aria-label="Relation Node Inspector">
                 <div class="card-header-meta">
                   <span class="card-step-badge">GRAPH NODE INSPECTOR</span>
-                  <span class="hud-condition-badge status-healthy">rel="${escapeHtml(inspectedLink.rel)}"</span>
+                  ${escapedRelBadges}
                 </div>
-                <h3 class="card-title">Inspected Node: rel="${escapeHtml(inspectedLink.rel)}"</h3>
+                <h3 class="card-title">Inspected Node: ${escapedRelSummary}</h3>
                 <p class="card-prompt" style="word-break: break-all;">
                   Target URI: <a href="${escapeHtml(inspectedLink.target)}" target="_blank" rel="noopener noreferrer" style="color: var(--clinical-cobalt); text-decoration: underline;"><code>${escapeHtml(inspectedLink.target)}</code></a>
                 </p>
+                ${mergedUris.length > 1 ? `
+                  <div class="inspector-merged-uris" style="margin-bottom: 0.75rem; font-size: 0.85rem; word-break: break-all;">
+                    <strong>Merged URIs:</strong>
+                    <ul style="margin: 0.25rem 0 0 1.25rem; padding: 0;">
+                      ${mergedUris.map(uri => `<li><code>${escapeHtml(uri)}</code></li>`).join('')}
+                    </ul>
+                  </div>
+                ` : ''}
 
                 <div class="clinical-guidance-panel" style="margin-top: 0.75rem;">
                   <div class="guidance-icon">${iconInfo('', 18)}</div>
                   <div class="guidance-body">
-                    <div><strong>Provenance Source:</strong> <span class="provenance-badge badge-auto">${escapeHtml(linkProv?.source || inspectedLink.source)}</span></div>
-                    ${linkProv?.evidence ? `<div style="margin-top: 4px; font-size: 0.8rem; color: var(--text-secondary);"><strong>Evidence:</strong> ${escapeHtml(linkProv.evidence)}</div>` : ''}
+                    <div><strong>Provenance Source:</strong> ${matchedSources.map(src => `<span class="provenance-badge badge-auto">${escapeHtml(src)}</span>`).join(' ')}</div>
+                    ${matchedEvidences.length > 0 ? `<div style="margin-top: 4px; font-size: 0.8rem; color: var(--text-secondary);"><strong>Evidence:</strong> ${escapeHtml(matchedEvidences.join(' | '))}</div>` : ''}
                     <div style="margin-top: 4px; font-size: 0.8rem; color: var(--text-secondary);"><strong>Pattern Role:</strong> Conforms to ${escapeHtml(activeRtCode)} specification</div>
                   </div>
                 </div>
 
                 <div style="margin-top: 1rem;">
-                  <label for="inspector-uri-input" class="hud-label">UPDATE TARGET URI FOR rel="${escapeHtml(inspectedLink.rel)}"</label>
+                  <label for="inspector-uri-input" class="hud-label">UPDATE TARGET URI FOR ${escapedRelSummary}</label>
                   <div class="terminal-input-group">
                     <input type="text" id="inspector-uri-input" class="form-control-bare" value="${escapeHtml(inspectedLink.target)}" aria-label="Update Target URI" />
                     <button id="btn-inspector-save" class="btn btn-primary" style="border-radius: 0; padding: 0.5rem 1rem;">
@@ -693,8 +733,8 @@ export function createTriagePanel(
                     ${iconChevronLeft('', 14)}
                     <span>Back to Questionnaire</span>
                   </button>
-                  <button id="btn-inspector-remove" class="btn btn-secondary" style="color: var(--clinical-crimson); border-color: rgba(239, 68, 68, 0.4);" title="Remove this relation link">
-                    <span>Remove Link</span>
+                  <button id="btn-inspector-remove" class="btn btn-secondary" style="color: var(--clinical-crimson); border-color: rgba(239, 68, 68, 0.4);" title="Remove relation link(s)">
+                    <span>${matchedLinks.length > 1 ? 'Remove Links' : 'Remove Link'}</span>
                   </button>
                 </div>
               </div>
@@ -1121,21 +1161,35 @@ export function createTriagePanel(
     panel.querySelector('#btn-inspector-save')?.addEventListener('click', () => {
       const val = (panel.querySelector('#inspector-uri-input') as HTMLInputElement)?.value.trim();
       const stateNow = store.getState();
-      const inspectedLink = stateNow.ui.selectedNodeId ? stateNow.links.find(l => l.target === stateNow.ui.selectedNodeId) : null;
-      if (val && inspectedLink) {
-        store.updateLinkTarget(inspectedLink.target, inspectedLink.rel, val);
+      const matchedLinks = findMergedStationLinks(stateNow.links, stateNow.ui.selectedNodeId);
+      if (val && matchedLinks.length > 0) {
+        for (const ml of matchedLinks) {
+          store.updateLinkTarget(ml.target, ml.rel, val);
+        }
         store.setSelectedNode(val);
-        showToast('Node Updated', `Assigned ${inspectedLink.rel} -> ${val}`, 'success');
+        const relsText = Array.from(new Set(matchedLinks.map(l => l.rel))).sort().join(', ');
+        showToast('Node Updated', `Assigned ${escapeHtml(relsText)} -> ${escapeHtml(val)}`, 'success');
       }
     });
 
     panel.querySelector('#btn-inspector-remove')?.addEventListener('click', () => {
       const stateNow = store.getState();
-      const inspectedLink = stateNow.ui.selectedNodeId ? stateNow.links.find(l => l.target === stateNow.ui.selectedNodeId) : null;
-      if (inspectedLink) {
-        store.removeLink(inspectedLink.target);
+      const matchedLinks = findMergedStationLinks(stateNow.links, stateNow.ui.selectedNodeId);
+      if (matchedLinks.length > 0) {
+        const mergedUris = Array.from(new Set(matchedLinks.map(l => l.target)));
+        const relSummary = Array.from(new Set(matchedLinks.map(l => l.rel)))
+          .sort()
+          .map(r => `rel="${escapeHtml(r)}"`)
+          .join(', ');
+        for (const uri of mergedUris) {
+          store.removeLink(uri);
+        }
         store.setSelectedNode(null);
-        showToast('Link Removed', `Removed relation rel="${inspectedLink.rel}" from ER graph.`, 'info');
+        showToast(
+          'Link Removed',
+          `Removed ${matchedLinks.length > 1 ? 'relations' : 'relation'} ${relSummary} from ER graph.`,
+          'info'
+        );
       }
     });
 
