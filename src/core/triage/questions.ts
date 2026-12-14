@@ -344,13 +344,13 @@ export function buildQuestionForRelation(
         severity: severity || 'RECOMMENDED',
         title: patternId === 'PT-06' ? `Declare Hostwide Discovery Endpoint (${displayCode})` : `Link Catalog Member Resources (${displayCode})`,
         prompt: patternId === 'PT-06'
-          ? 'Where is the root sitemap.xml providing hostwide catalog traversal with <xhtml:link> signposting?'
+          ? 'Where is the root sitemap.xml providing hostwide catalog traversal with ResourceSync <rs:ln> signposting?'
           : 'Does this catalog or collection link to its member resources via rel="item"?',
         didacticText: customDidactic || (patternId === 'PT-06'
-          ? 'Embedding signposting links inside sitemap.xml enables crawler harvesting across thousands of resources in a single pass.'
+          ? 'Embedding ResourceSync <rs:ln> signposting links inside sitemap.xml enables crawler harvesting across thousands of resources in a single pass.'
           : 'RT-P07 Catalog Assistance enables bidirectional item-collection navigation between datasets and repositories.'),
         implementationGuidance: patternId === 'PT-06'
-          ? 'To implement: Add `<xhtml:link rel="describedby" href="https://example.org/item.jsonld"/>` inside each `<url>` block in `/sitemap.xml`, and add `Sitemap: https://example.org/sitemap.xml` to `/robots.txt`.'
+          ? 'To implement: Add `<rs:ln rel="linkset" href="https://example.org/item.ls.json" type="application/linkset+json" />` inside each `<url>` block in `/sitemap.xml` (xmlns:rs="http://www.openarchives.org/rs/terms/"), and add `Sitemap: https://example.org/sitemap.xml` to `/robots.txt`.'
           : 'To implement: Expose member items from your catalog page via `Link: <https://example.org/items/item-01>; rel="item"`.',
         quickOptions: patternId === 'PT-06'
           ? [
@@ -397,6 +397,109 @@ export function buildQuestionForRelation(
           { label: 'Linkset JSON Document', uri: safeUrl(report.targetUrl, '/linkset.json') }
         ],
         inputPlaceholder: 'https://example.org/.well-known/linkset',
+        currentValue
+      };
+
+    case 'self':
+      return {
+        id: qId,
+        rel: 'self',
+        patternId,
+        severity: severity || 'RECOMMENDED',
+        title: `Anchor Representation to Conceptual Identity (${displayCode})`,
+        prompt: 'What is the canonical conceptual URI that this negotiated representation variant represents?',
+        didacticText: customDidactic || 'RT-P03 prevents the Broken Chain across 303 redirects by anchoring every format variant back to its conceptual URI via rel="self".',
+        implementationGuidance: 'To implement: Include `Link: <https://example.org/id/resource>; rel="self"` on each negotiated variant and in the variant-menu linkset.',
+        quickOptions: [
+          { label: 'Seed Conceptual URI', uri: report.targetUrl }
+        ],
+        inputPlaceholder: 'https://example.org/id/resource',
+        currentValue
+      };
+
+    case 'canonical':
+      return {
+        id: qId,
+        rel: 'canonical',
+        patternId,
+        severity: severity || 'RECOMMENDED',
+        title: `Declare Search-Preferred Canonical URI (${displayCode})`,
+        prompt: 'Which URI should search engines treat as the preferred canonical URL for this resource?',
+        didacticText: customDidactic || 'RFC 6596 rel="canonical" guides search engines to a preferred representation (often the conceptual URI or HTML view) without conflating it with rel="self".',
+        implementationGuidance: 'To implement: Declare `Link: <https://example.org/resource.html>; rel="canonical"` or `<link rel="canonical" href="...">` in HTML.',
+        quickOptions: [
+          { label: 'Conceptual Resource URI', uri: report.targetUrl },
+          { label: 'HTML Representation', uri: `${report.targetUrl}.html` }
+        ],
+        inputPlaceholder: 'https://example.org/resource.html',
+        currentValue
+      };
+
+    case 'describes':
+      return {
+        id: qId,
+        rel: 'describes',
+        patternId,
+        severity: severity || 'RECOMMENDED',
+        title: `Link Back to Described Core Content (${displayCode})`,
+        prompt: 'Which core digital asset or dataset payload does this metadata resource describe?',
+        didacticText: customDidactic || 'RFC 6892 rel="describes" completes the symmetric RT-P04 loop so agents landing on metadata can jump directly to the raw content.',
+        implementationGuidance: 'To implement: Expose `Link: <https://example.org/data.csv>; rel="describes"` on the metadata description resource.',
+        quickOptions: [
+          { label: 'Core Data Payload', uri: safeUrl(report.targetUrl, '/data') }
+        ],
+        inputPlaceholder: 'https://example.org/data.csv',
+        currentValue
+      };
+
+    case 'api-catalog':
+      return {
+        id: qId,
+        rel: 'api-catalog',
+        patternId,
+        severity: severity || 'CRITICAL',
+        title: `Register in RFC 9727 API Catalog (${displayCode})`,
+        prompt: 'Where is the hostwell-known RFC 9727 API Catalog linkset listing this service?',
+        didacticText: customDidactic || 'RFC 9727 rel="api-catalog" provides a standardized registry entry point so autonomous clients discover all APIs on a domain.',
+        implementationGuidance: 'To implement: Publish an `application/linkset+json` catalog at `/.well-known/api-catalog` and advertise it with `Link: </.well-known/api-catalog>; rel="api-catalog"`.',
+        quickOptions: [
+          { label: 'Well-Known API Catalog', uri: safeUrl(report.targetUrl, '/.well-known/api-catalog') }
+        ],
+        inputPlaceholder: 'https://example.org/.well-known/api-catalog',
+        currentValue
+      };
+
+    case 'service-meta':
+      return {
+        id: qId,
+        rel: 'service-meta',
+        patternId,
+        severity: severity || 'RECOMMENDED',
+        title: `Attach Machine-Readable Service Metadata (${displayCode})`,
+        prompt: 'Where is the machine-readable service context metadata (RFC 8631 service-meta) hosted?',
+        didacticText: customDidactic || 'RFC 8631 rel="service-meta" exposes structured governance, licensing, and operational metadata about the web service.',
+        implementationGuidance: 'To implement: Advertise `Link: <https://example.org/api/service-meta.jsonld>; rel="service-meta"`.',
+        quickOptions: [
+          { label: 'Service Metadata JSON-LD', uri: safeUrl(report.targetUrl, '/service-meta.jsonld') }
+        ],
+        inputPlaceholder: 'https://example.org/api/service-meta.jsonld',
+        currentValue
+      };
+
+    case 'status':
+      return {
+        id: qId,
+        rel: 'status',
+        patternId,
+        severity: severity || 'RECOMMENDED',
+        title: `Expose API Availability & Status Endpoint (${displayCode})`,
+        prompt: 'Where can automated clients check availability, uptime, or health metrics for this service?',
+        didacticText: customDidactic || 'RFC 8631 rel="status" gives harvesters a standard health endpoint before scheduling bulk downloads.',
+        implementationGuidance: 'To implement: Expose `Link: <https://example.org/api/status>; rel="status"`.',
+        quickOptions: [
+          { label: 'API Status Endpoint', uri: safeUrl(report.targetUrl, '/status') }
+        ],
+        inputPlaceholder: 'https://example.org/api/status',
         currentValue
       };
 

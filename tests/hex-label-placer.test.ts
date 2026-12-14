@@ -985,6 +985,7 @@ describe('Hex-Lace Zero-Overlap Invariant Across Real Scenarios', () => {
     const links: DiscoveredLink[] = [
       ...pt01Fanout,
       ...pt01Parts,
+      { target: 'https://example.org/part-prof-root', rel: 'http://schema.org/hasPart', source: 'linkset' },
       { target: 'https://example.org/all.ttl', rel: 'alternate', source: 'link-header' },
       { target: 'https://example.org/meta.jsonld', rel: 'describedby', source: 'link-header' },
       { target: 'https://example.org/openapi.json', rel: 'service-desc', source: 'link-header' },

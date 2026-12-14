@@ -76,5 +76,75 @@ export const RT_RELATIONS: Record<string, RTRelationDef> = {
     description: 'Human-readable documentation for API or service.',
     defaultRole: 'service_doc',
     signposting: false
+  },
+  self: {
+    rel: 'self',
+    rfc: 'RFC 4287',
+    description: 'Identity anchor linking a negotiated representation variant back to its conceptual resource URI.',
+    defaultRole: 'resource',
+    signposting: false
+  },
+  canonical: {
+    rel: 'canonical',
+    rfc: 'RFC 6596',
+    description: 'Author-preferred canonical URI across duplicate or variant representations.',
+    defaultRole: 'resource',
+    signposting: false
+  },
+  describes: {
+    rel: 'describes',
+    rfc: 'RFC 6892',
+    description: 'Links a metadata description resource back to the core digital asset it describes.',
+    defaultRole: 'resource',
+    signposting: true
+  },
+  'api-catalog': {
+    rel: 'api-catalog',
+    rfc: 'RFC 9727',
+    description: 'Points to a machine-readable registry (linkset) of available API endpoints.',
+    defaultRole: 'catalog',
+    signposting: false
+  },
+  'service-meta': {
+    rel: 'service-meta',
+    rfc: 'RFC 8631',
+    description: 'Machine-readable service metadata for an API endpoint.',
+    defaultRole: 'metadata',
+    signposting: false
+  },
+  status: {
+    rel: 'status',
+    rfc: 'RFC 8631',
+    description: 'Points to service availability, uptime, or health status information.',
+    defaultRole: 'status',
+    signposting: false
+  },
+  'latest-version': {
+    rel: 'latest-version',
+    rfc: 'RFC 5829',
+    description: 'Points from a conceptual series to its most recent authoritative release.',
+    defaultRole: 'latest_version',
+    signposting: false
+  },
+  'predecessor-version': {
+    rel: 'predecessor-version',
+    rfc: 'RFC 5829',
+    description: 'Links a release back to the immediately preceding version.',
+    defaultRole: 'release',
+    signposting: false
+  },
+  'version-history': {
+    rel: 'version-history',
+    rfc: 'RFC 5829',
+    description: 'Points to a full release ledger or changelog for the resource series.',
+    defaultRole: 'version_history',
+    signposting: false
+  },
+  timemap: {
+    rel: 'timemap',
+    rfc: 'RFC 7089',
+    description: 'Memento TimeMap listing temporal versions and archived states of a resource.',
+    defaultRole: 'version_history',
+    signposting: false
   }
 };

@@ -133,7 +133,7 @@ export const LINK_FAMILIES: Record<LinkFamilyKey, LinkFamilyDef> = {
     key: 'conformity',
     label: 'Conformity & Typing',
     shortLabel: 'CONFORMITY & TYPING',
-    relations: ['profile', 'http://schema.org/haspart', 'schema:haspart', 'haspart', 'http://schema.org/ispartof', 'ispartof', 'type'],
+    relations: ['profile', 'http://purl.org/dc/terms/conformsto', 'http://schema.org/haspart', 'schema:haspart', 'haspart', 'http://schema.org/ispartof', 'ispartof', 'type'],
     light: '#1c4ed8',
     dark: '#729eff'
   },
@@ -157,7 +157,7 @@ export const LINK_FAMILIES: Record<LinkFamilyKey, LinkFamilyDef> = {
     key: 'description',
     label: 'Description & Service',
     shortLabel: 'DESCRIPTION & SERVICE',
-    relations: ['describedby', 'describes', 'service-desc', 'service-doc', 'service-meta', 'status', 'author', 'license'],
+    relations: ['describedby', 'describes', 'http://www.w3.org/ns/json-ld#context', 'service-desc', 'service-doc', 'service-meta', 'status', 'author', 'license'],
     light: '#527a26',
     dark: '#97c95c'
   },
@@ -173,7 +173,7 @@ export const LINK_FAMILIES: Record<LinkFamilyKey, LinkFamilyDef> = {
     key: 'lifecycle',
     label: 'Lifecycle & Versioning',
     shortLabel: 'LIFECYCLE & VERSIONING',
-    relations: ['latest-version', 'predecessor-version', 'successor-version', 'version-history'],
+    relations: ['latest-version', 'predecessor-version', 'successor-version', 'version-history', 'timemap'],
     light: '#a62c4b',
     dark: '#f07896'
   },
@@ -373,6 +373,7 @@ export const PATTERN_GROUPS: Record<PatternGroupKey, PatternGroupDef> = {
 
 const REL_TO_PRIMARY_PATTERN = new Map<string, PatternGroupKey>([
   ['profile', 'PT-01'],
+  ['http://purl.org/dc/terms/conformsto', 'PT-01'],
   ['type', 'PT-01'],
   ['http://schema.org/haspart', 'PT-02'],
   ['schema:haspart', 'PT-02'],
@@ -384,6 +385,7 @@ const REL_TO_PRIMARY_PATTERN = new Map<string, PatternGroupKey>([
   ['canonical', 'PT-03'],
   ['describedby', 'PT-04'],
   ['describes', 'PT-04'],
+  ['http://www.w3.org/ns/json-ld#context', 'PT-04'],
   ['cite-as', 'PT-04'],
   ['author', 'PT-04'],
   ['license', 'PT-04'],
@@ -405,7 +407,8 @@ const REL_TO_PRIMARY_PATTERN = new Map<string, PatternGroupKey>([
   ['latest-version', 'PT-09'],
   ['predecessor-version', 'PT-09'],
   ['successor-version', 'PT-09'],
-  ['version-history', 'PT-09']
+  ['version-history', 'PT-09'],
+  ['timemap', 'PT-09']
 ]);
 
 /** Maps any link relation token to its single canonical primary RT-Pattern subgroup key. */

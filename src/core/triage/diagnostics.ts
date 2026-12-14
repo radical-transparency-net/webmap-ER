@@ -107,7 +107,7 @@ export function evaluateHealthAndGaps(
 
   // 2. Compute Baseline Vital Signs Score (0 - 100)
   // Profile conformance (PT-01)
-  if (rels.has('profile')) {
+  if (rels.has('profile') || rels.has('http://purl.org/dc/terms/conformsto')) {
     score += 30;
   } else {
     gaps.push({
@@ -164,7 +164,7 @@ export function evaluateHealthAndGaps(
     patternId: 'PT-06',
     severity: 'RECOMMENDED',
     message: 'Hostwide crawler discovery via sitemap.xml signposting is recommended.',
-    didacticReason: 'Embedding <xhtml:link> relations inside sitemap.xml enables crawler harvesting across thousands of resources.'
+    didacticReason: 'Embedding ResourceSync <rs:ln> (or <xhtml:link>) relations inside sitemap.xml enables crawler harvesting across thousands of resources.'
   });
 
   // Linkset or Catalog Assistance (PT-07 / PT-08)

@@ -19,10 +19,11 @@ describe('Exporters & Systemic Remediation Artifacts', () => {
     expect(out.apache).toContain('Header add Link');
   });
 
-  it('should generate sitemap.xml with xhtml:link elements', () => {
+  it('should generate sitemap.xml with ResourceSync rs:ln elements', () => {
     const xml = generateSitemapXml(url, links);
+    expect(xml).toContain('xmlns:rs="http://www.openarchives.org/rs/terms/"');
     expect(xml).toContain('<loc>https://example.org/dataset/01</loc>');
-    expect(xml).toContain('xhtml:link rel="profile" href="https://w3id.org/ro/crate/1.1"');
+    expect(xml).toContain('rs:ln rel="profile" href="https://w3id.org/ro/crate/1.1"');
   });
 
   it('should generate rt-test YAML matching grmp-test-implementations syntax', () => {

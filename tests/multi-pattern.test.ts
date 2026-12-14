@@ -20,22 +20,36 @@ describe('Comprehensive 8-Pattern RT Diagnostic Engine', () => {
     expect(pt04?.status).toBe('SATISFIED');
 
     const pt05 = report.patterns.find(p => p.patternId === 'PT-05');
-    expect(pt05?.status).toBe('UNSATISFIED');
-    expect(pt05?.missingRequired).toContain('service-desc');
+    expect(pt05?.status).toBe('PARTIAL');
+    expect(pt05?.satisfiedRequired).toContain('cite-as');
+    expect(pt05?.missingRequired).toContain('collection');
 
     const pt09 = report.patterns.find(p => p.patternId === 'PT-09');
     expect(pt09?.status).toBe('UNSATISFIED');
     expect(pt09?.missingRequired).toContain('latest-version');
   });
 
-  it('should mark PT-05 as SATISFIED when service-desc is present', () => {
+  it('should mark PT-05 as SATISFIED when collection and cite-as are present', () => {
     const links: DiscoveredLink[] = [
+      { target: 'https://example.org/api', rel: 'collection', source: 'link-header' },
+      { target: 'https://doi.org/10.14284/170', rel: 'cite-as', source: 'link-header' },
       { target: 'https://example.org/api/openapi.json', rel: 'service-desc', source: 'link-header' }
     ];
 
-    const report = evaluateHealthAndGaps('https://example.org/api', links);
+    const report = evaluateHealthAndGaps('https://example.org/api/slice?q=1', links);
     const pt05 = report.patterns.find(p => p.patternId === 'PT-05');
     expect(pt05?.status).toBe('SATISFIED');
+  });
+
+  it('should mark PT-03 as SATISFIED when alternate is present alongside self/linkset', () => {
+    const links: DiscoveredLink[] = [
+      { target: 'https://example.org/res.ttl', rel: 'alternate', type: 'text/turtle', source: 'linkset' },
+      { target: 'https://example.org/res', rel: 'self', anchor: 'https://example.org/res.ttl', source: 'linkset' }
+    ];
+
+    const report = evaluateHealthAndGaps('https://example.org/res', links);
+    const pt03 = report.patterns.find(p => p.patternId === 'PT-03');
+    expect(pt03?.status).toBe('SATISFIED');
   });
 
   it('should mark PT-08 as SATISFIED when linkset is present', () => {

@@ -41,6 +41,9 @@ describe('60-deg Hex-Lace Tokens & Icons', () => {
     expect(resolveLinkFamily('redirect')).toEqual({ familyKey: 'transport', isRt: true });
     expect(resolveLinkFamily('deprecated')).toEqual({ familyKey: 'deprecated', isRt: true });
     expect(resolveLinkFamily('  PROFILE  ')).toEqual({ familyKey: 'conformity', isRt: true });
+    expect(resolveLinkFamily('http://purl.org/dc/terms/conformsTo')).toEqual({ familyKey: 'conformity', isRt: true });
+    expect(resolveLinkFamily('http://www.w3.org/ns/json-ld#context')).toEqual({ familyKey: 'description', isRt: true });
+    expect(resolveLinkFamily('timemap')).toEqual({ familyKey: 'lifecycle', isRt: true });
     expect(resolveLinkFamily('stylesheet')).toEqual({ familyKey: 'other', isRt: false });
     expect(resolveLinkFamily('')).toEqual({ familyKey: 'other', isRt: false });
     expect(Object.keys(LINK_FAMILIES)).toContain('other');

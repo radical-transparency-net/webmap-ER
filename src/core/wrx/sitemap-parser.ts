@@ -8,6 +8,50 @@ export interface SitemapParseResult {
   detectedRelations: string[];
 }
 
+function collectSignpostingElements(container: Element): Element[] {
+  const candidates = [
+    ...Array.from(container.getElementsByTagName('rs:ln')),
+    ...Array.from(container.getElementsByTagName('ln')),
+    ...Array.from(container.getElementsByTagNameNS('*', 'ln')),
+    ...Array.from(container.getElementsByTagName('xhtml:link')),
+    ...Array.from(container.getElementsByTagName('link')),
+    ...Array.from(container.getElementsByTagNameNS('*', 'link'))
+  ];
+  return Array.from(new Set(candidates));
+}
+
+function extractSignpostingFromContainer(
+  container: Element,
+  sitemapUrl: string,
+  anchorUri: string | undefined,
+  result: SitemapParseResult
+): void {
+  const uniqueLinks = collectSignpostingElements(container);
+  uniqueLinks.forEach(l => {
+    const rel = l.getAttribute('rel')?.trim();
+    const href = l.getAttribute('href')?.trim();
+    const type = l.getAttribute('type')?.trim() || undefined;
+    const profile = l.getAttribute('profile')?.trim() || undefined;
+
+    if (rel && href) {
+      try {
+        const target = new URL(href, sitemapUrl).href;
+        result.signpostingLinks.push({
+          rel,
+          target,
+          type,
+          profile,
+          ...(anchorUri ? { anchor: anchorUri } : {}),
+          source: 'sitemap-xml'
+        });
+        if (!result.detectedRelations.includes(rel)) {
+          result.detectedRelations.push(rel);
+        }
+      } catch {}
+    }
+  });
+}
+
 export function parseSitemapXml(xmlContent: string, sitemapUrl: string): SitemapParseResult {
   const result: SitemapParseResult = {
     isSitemapIndex: false,
@@ -38,7 +82,6 @@ export function parseSitemapXml(xmlContent: string, sitemapUrl: string): Sitemap
       const sitemaps = Array.from(doc.getElementsByTagName('sitemap')).concat(
         Array.from(doc.getElementsByTagNameNS('*', 'sitemap'))
       );
-      // Deduplicate elements
       const uniqueSitemaps = Array.from(new Set(sitemaps));
 
       uniqueSitemaps.forEach(smEl => {
@@ -46,13 +89,16 @@ export function parseSitemapXml(xmlContent: string, sitemapUrl: string): Sitemap
           Array.from(smEl.getElementsByTagNameNS('*', 'loc'))
         );
         const loc = locEls[0]?.textContent?.trim();
+        let resolvedLoc: string | undefined;
         if (loc) {
           try {
-            result.childSitemaps.push(new URL(loc, sitemapUrl).href);
+            resolvedLoc = new URL(loc, sitemapUrl).href;
           } catch {
-            result.childSitemaps.push(loc);
+            resolvedLoc = loc;
           }
+          result.childSitemaps.push(resolvedLoc);
         }
+        extractSignpostingFromContainer(smEl, sitemapUrl, resolvedLoc, result);
       });
       return result;
     }
@@ -66,50 +112,24 @@ export function parseSitemapXml(xmlContent: string, sitemapUrl: string): Sitemap
 
     let count = 0;
     urlElements.forEach(urlEl => {
-      if (count < 50) {
-        const locEls = Array.from(urlEl.getElementsByTagName('loc')).concat(
-          Array.from(urlEl.getElementsByTagNameNS('*', 'loc'))
-        );
-        const loc = locEls[0]?.textContent?.trim();
-        if (loc) {
-          try {
-            result.urls.push(new URL(loc, sitemapUrl).href);
-          } catch {
-            result.urls.push(loc);
-          }
+      const locEls = Array.from(urlEl.getElementsByTagName('loc')).concat(
+        Array.from(urlEl.getElementsByTagNameNS('*', 'loc'))
+      );
+      const loc = locEls[0]?.textContent?.trim();
+      let resolvedLoc: string | undefined;
+      if (loc) {
+        try {
+          resolvedLoc = new URL(loc, sitemapUrl).href;
+        } catch {
+          resolvedLoc = loc;
         }
-        count++;
+        if (count < 50) {
+          result.urls.push(resolvedLoc);
+          count++;
+        }
       }
 
-      // Check for <link> tags in standard or xhtml namespace
-      const linkElements = Array.from(urlEl.getElementsByTagName('xhtml:link'))
-        .concat(Array.from(urlEl.getElementsByTagName('link')))
-        .concat(Array.from(urlEl.getElementsByTagNameNS('*', 'link')));
-
-      const uniqueLinks = Array.from(new Set(linkElements));
-
-      uniqueLinks.forEach(l => {
-        const rel = l.getAttribute('rel')?.trim();
-        const href = l.getAttribute('href')?.trim();
-        const type = l.getAttribute('type')?.trim() || undefined;
-        const profile = l.getAttribute('profile')?.trim() || undefined;
-
-        if (rel && href) {
-          try {
-            const target = new URL(href, sitemapUrl).href;
-            result.signpostingLinks.push({
-              rel,
-              target,
-              type,
-              profile,
-              source: 'sitemap-xml'
-            });
-            if (!result.detectedRelations.includes(rel)) {
-              result.detectedRelations.push(rel);
-            }
-          } catch {}
-        }
-      });
+      extractSignpostingFromContainer(urlEl, sitemapUrl, resolvedLoc, result);
     });
   } catch {
     // Graceful handling of any parser exceptions

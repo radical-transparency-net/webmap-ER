@@ -62,4 +62,90 @@ describe('wrx pattern-classifier', () => {
     expect(result.recommendedPattern).toBe('PT-01');
     expect(result.confidence).toBe('high');
   });
+
+  it('classifies PT-03 with high confidence for content negotiation menu resources like w3id.org/rt/ns/weblink', () => {
+    const extraction: AggregatedHostExtraction = {
+      seedUrl: 'https://w3id.org/rt/ns/weblink',
+      seedExtraction: {
+        url: 'https://w3id.org/rt/ns/weblink',
+        status: 200,
+        contentType: 'text/html',
+        links: [
+          { rel: 'alternate', target: 'https://radical-transparency.net/semantic-assets/weblink/weblink.ttl', type: 'text/turtle', source: 'linkset' },
+          { rel: 'self', target: 'https://w3id.org/rt/ns/weblink', anchor: 'https://radical-transparency.net/semantic-assets/weblink/weblink.ttl', source: 'linkset' },
+          { rel: 'linkset', target: 'https://w3id.org/rt/ns/weblink.linkset.json', source: 'linkset' }
+        ],
+        rdfBodies: [],
+        trace: [],
+        corsBlocked: false
+      },
+      auditLog: []
+    };
+
+    const result = classifyResourcePattern(extraction);
+    expect(result.recommendedPattern).toBe('PT-03');
+    expect(result.confidence).toBe('high');
+    expect(result.scorePercent).toBeGreaterThanOrEqual(90);
+  });
+
+  it('classifies PT-02, PT-07 (sitemapindex), PT-08, and PT-09 patterns accurately', () => {
+    const pt02 = classifyResourcePattern({
+      seedUrl: 'https://example.org/profile/composite',
+      seedExtraction: {
+        url: 'https://example.org/profile/composite',
+        status: 200,
+        contentType: 'text/turtle',
+        links: [{ rel: 'http://schema.org/hasPart', target: 'https://example.org/profile/base', source: 'link-header' }],
+        rdfBodies: [],
+        trace: [],
+        corsBlocked: false
+      },
+      auditLog: []
+    });
+    expect(pt02.recommendedPattern).toBe('PT-02');
+
+    const pt07 = classifyResourcePattern({
+      seedUrl: 'https://example.org/',
+      seedExtraction: { url: 'https://example.org/', status: 200, contentType: 'text/html', links: [], rdfBodies: [], trace: [], corsBlocked: false },
+      sitemap: {
+        isSitemapIndex: true,
+        childSitemaps: ['https://example.org/sitemaps/dataset.xml'],
+        urls: [],
+        signpostingLinks: [{ rel: 'api-catalog', target: 'https://example.org/.well-known/api-catalog', source: 'sitemap-xml' }],
+        detectedRelations: ['api-catalog']
+      },
+      auditLog: []
+    });
+    expect(pt07.recommendedPattern).toBe('PT-07');
+
+    const pt08 = classifyResourcePattern({
+      seedUrl: 'https://example.org/res',
+      seedExtraction: {
+        url: 'https://example.org/res',
+        status: 200,
+        contentType: 'text/html',
+        links: [{ rel: 'linkset', target: 'https://example.org/res.ls.json', source: 'link-header' }],
+        rdfBodies: [],
+        trace: [],
+        corsBlocked: false
+      },
+      auditLog: []
+    });
+    expect(pt08.recommendedPattern).toBe('PT-08');
+
+    const pt09 = classifyResourcePattern({
+      seedUrl: 'https://example.org/dataset',
+      seedExtraction: {
+        url: 'https://example.org/dataset',
+        status: 200,
+        contentType: 'text/html',
+        links: [{ rel: 'latest-version', target: 'https://example.org/dataset/v2', source: 'link-header' }],
+        rdfBodies: [],
+        trace: [],
+        corsBlocked: false
+      },
+      auditLog: []
+    });
+    expect(pt09.recommendedPattern).toBe('PT-09');
+  });
 });

@@ -93,13 +93,20 @@ export function createTriagePanel(
 
       // Merge seed links with anchor/type/profile metadata
       if (extraction.seedExtraction.links.length > 0) {
+        const mapLinkSourceToProvenance = (src: string): string => {
+          if (src === 'linkset') return 'AUTO_LINKSET';
+          if (src === 'html-link') return 'AUTO_HTML_LINK';
+          if (src === 'conneg') return 'AUTO_CONNEG';
+          if (src === 'sitemap-xml') return 'AUTO_SITEMAP';
+          return 'AUTO_LINK_HEADER';
+        };
         extraction.seedExtraction.links.forEach(l => {
           store.answerQuestionWithProvenance(
             'seed-link',
             l.rel,
             l.target,
-            'AUTO_LINK_HEADER',
-            undefined,
+            mapLinkSourceToProvenance(l.source),
+            l.anchor ? `Anchored at ${l.anchor}` : undefined,
             {
               anchor: l.anchor,
               type: l.type,
@@ -268,7 +275,7 @@ export function createTriagePanel(
                 ? (item.isRequired ? 'badge-unresolved-critical' : 'badge-unresolved')
                 : item.source === 'DELEGATED_IT_TICKET'
                   ? 'badge-ticket'
-                  : item.source.startsWith('AUTO_ROBOTS') || item.source.startsWith('AUTO_SITEMAP') || item.source.startsWith('AUTO_LINK') || item.source.startsWith('AUTO_JSONLD')
+                  : item.source.startsWith('AUTO_ROBOTS') || item.source.startsWith('AUTO_SITEMAP') || item.source.startsWith('AUTO_LINK') || item.source.startsWith('AUTO_HTML') || item.source.startsWith('AUTO_CONNEG') || item.source.startsWith('AUTO_JSONLD')
                     ? 'badge-auto'
                     : item.source.startsWith('AUTO_HEURISTIC')
                       ? 'badge-heuristic'
@@ -615,7 +622,7 @@ export function createTriagePanel(
             </div>
             <h3 class="card-title">Hostwide Discovery: sitemap.xml Preview</h3>
             <p class="card-prompt">
-              Radical Transparency Pattern RT-P06 prescribes embedding <code>&lt;xhtml:link&gt;</code> signposting relations directly into your XML sitemaps to allow crawlers to harvest thousands of datasets in a single crawl pass.
+              Radical Transparency Pattern RT-P06 prescribes embedding ResourceSync <code>&lt;rs:ln&gt;</code> (or <code>&lt;xhtml:link&gt;</code>) signposting relations directly into your XML sitemaps to allow crawlers to harvest thousands of datasets in a single crawl pass.
             </p>
             <div class="code-preview-container">
               <pre class="code-preview"><code id="sitemap-xml-content">${escapeHtml(generateSitemapXml(state.seedUri, state.links))}</code></pre>

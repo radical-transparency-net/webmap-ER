@@ -4,7 +4,7 @@ export const RT_CHANNELS = {
   tools: 'https://radical-transparency.net/#/tools',
   semanticAssets: 'https://radical-transparency.net/#/semantic-assets',
   community: 'https://radical-transparency.net/#/community',
-  respecSpec: 'https://radical-transparency-net.github.io/spec-linkset-usage-patterns/'
+  respecSpec: 'https://radical-transparency.net/spec-linkset-usage-patterns/'
 } as const;
 
 const SPEC_SOURCE_BASE = 'https://github.com/radical-transparency-net/spec-linkset-usage-patterns/blob/main/';
@@ -79,7 +79,7 @@ export const RT_PATTERNS: RTPatternDef[] = [
     ],
     roles: ['parent_profile', 'part_profile'],
     requiredRelations: ['http://schema.org/hasPart'],
-    recommendedRelations: ['http://schema.org/isPartOf'],
+    recommendedRelations: ['profile', 'type', 'describedby'],
     encodingTitle: 'HTTP Link Header Composition & Inference',
     encodingLanguage: 'http',
     encodingSnippet: `# From <resource-uri> as anchor:\nLink: <composite-profile-uri>; rel=profile\n\n# From <composite-profile-uri> as anchor:\nLink: <member-01-profile-uri>; rel=http://schema.org/hasPart,\n      <member-02-profile-uri>; rel=http://schema.org/hasPart`,
@@ -109,7 +109,7 @@ export const RT_PATTERNS: RTPatternDef[] = [
     ],
     roles: ['resource', 'alternate'],
     requiredRelations: ['alternate'],
-    recommendedRelations: ['profile', 'type'],
+    recommendedRelations: ['self', 'linkset', 'canonical'],
     encodingTitle: 'RFC 9264 Variant Menu Linkset (application/linkset+json)',
     encodingLanguage: 'json',
     encodingSnippet: `{\n  "linkset": [\n    {\n      "anchor": "https://example.org/id/resource/36",\n      "alternate": [\n        { "href": "https://example.org/id/resource/36.ttl", "type": "text/turtle; charset=utf-8" },\n        { "href": "https://example.org/id/resource/36.jsonld", "type": "application/ld+json" },\n        { "href": "https://example.org/id/resource/36.html", "type": "text/html; charset=utf-8" }\n      ]\n    },\n    {\n      "anchor": "https://example.org/id/resource/36.ttl",\n      "self": [{ "href": "https://example.org/id/resource/36" }]\n    }\n  ]\n}`,
@@ -139,7 +139,7 @@ export const RT_PATTERNS: RTPatternDef[] = [
     ],
     roles: ['resource', 'metadata', 'cite_as', 'type'],
     requiredRelations: ['describedby'],
-    recommendedRelations: ['cite-as', 'type'],
+    recommendedRelations: ['cite-as', 'describes', 'type'],
     encodingTitle: 'Symmetric Content, PID & Description Linking',
     encodingLanguage: 'http',
     encodingSnippet: `# From <core-content-uri> as anchor:\nLink: <resource-pid-uri>; rel=cite-as\nLink: <ma-description-uri>; rel=describedby; type="application/ld+json"\n\n# From <ma-description-uri> as anchor:\nLink: <core-content-uri>; rel=describes`,
@@ -168,8 +168,8 @@ export const RT_PATTERNS: RTPatternDef[] = [
       'Services exposing OpenAPI/AsyncAPI contracts via rel="service-desc" and human docs via rel="service-doc".'
     ],
     roles: ['resource', 'service_desc', 'service_doc'],
-    requiredRelations: ['service-desc'],
-    recommendedRelations: ['service-doc'],
+    requiredRelations: ['collection', 'cite-as'],
+    recommendedRelations: ['service-desc', 'service-doc', 'service-meta', 'status', 'api-catalog', 'linkset'],
     encodingTitle: 'Fragment Anchor & API Linkset Declaration',
     encodingLanguage: 'http',
     encodingSnippet: `# From <fragment-api-uri> as anchor:\nLink: <base-api-uri>; rel=collection\nLink: <core-api-linkset>; rel=linkset\n\n# From <base-api-uri> as anchor (or inside <core-api-linkset>):\nLink: <dataset-pid-uri>; rel=cite-as\nLink: </.well-known/api-catalog>; rel=api-catalog\nLink: <machine-readable-api-description>; rel=service-desc\nLink: <profile-uri>; rel=profile`,
@@ -200,7 +200,7 @@ export const RT_PATTERNS: RTPatternDef[] = [
     ],
     roles: ['robots', 'sitemap', 'resource'],
     requiredRelations: ['item'],
-    recommendedRelations: ['profile', 'describedby', 'cite-as'],
+    recommendedRelations: ['profile', 'linkset', 'api-catalog'],
     encodingTitle: 'ResourceSync Sitemap (Signmap) Discovery',
     encodingLanguage: 'xml',
     encodingSnippet: `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"\n        xmlns:rs="http://www.openarchives.org/rs/terms/">\n  <url>\n    <loc>https://example.org/id/dataset/36</loc>\n    <rs:ln rel="linkset"\n           href="https://example.org/id/dataset/36-ls.json"\n           type="application/linkset+json" />\n  </url>\n</urlset>`,
@@ -229,8 +229,8 @@ export const RT_PATTERNS: RTPatternDef[] = [
       'Bidirectional item <-> collection navigation between datasets and catalog repositories.'
     ],
     roles: ['catalog', 'item'],
-    requiredRelations: ['item'],
-    recommendedRelations: ['collection'],
+    requiredRelations: ['api-catalog'],
+    recommendedRelations: ['item', 'collection', 'profile', 'self', 'alternate'],
     encodingTitle: 'Sitemap Index Hand-Over to API Catalog & Profiled Feeds',
     encodingLanguage: 'xml',
     encodingSnippet: `<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"\n              xmlns:rs="http://www.openarchives.org/rs/terms/">\n  <sitemap>\n    <loc>https://example.org/.well-known/api-catalog/api-sitemap.xml</loc>\n    <rs:ln rel="self"\n           href="https://example.org/.well-known/api-catalog"\n           type="application/linkset+json" />\n  </sitemap>\n  <sitemap>\n    <loc>https://example.org/sitemaps/dataset-sitemap.xml</loc>\n    <rs:ln rel="self" href="https://example.org/feed/dataset" />\n    <rs:ln rel="api-catalog" href="https://example.org/.well-known/api-catalog" />\n  </sitemap>\n</sitemapindex>`,
@@ -260,7 +260,7 @@ export const RT_PATTERNS: RTPatternDef[] = [
     ],
     roles: ['resource', 'linkset'],
     requiredRelations: ['linkset'],
-    recommendedRelations: [],
+    recommendedRelations: ['item', 'collection'],
     encodingTitle: 'Master Linkset Delegation (rel="item" / rel="collection")',
     encodingLanguage: 'json',
     encodingSnippet: `{\n  "linkset": [\n    {\n      "anchor": "https://example.org/id/resource/36",\n      "item": [\n        {\n          "href": "https://example.org/id/resource/36/profiles.ls.json",\n          "type": "application/linkset+json",\n          "title": "Conformity & Profile Declarations (RT-P01/P02)"\n        },\n        {\n          "href": "https://example.org/id/resource/36/variants.ls.json",\n          "type": "application/linkset+json",\n          "title": "Content Negotiation Menu (RT-P03)"\n        }\n      ]\n    }\n  ]\n}`,

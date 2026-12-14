@@ -63,10 +63,14 @@ export function buildIntakeQuestions(
     evidence: classification.detectedSignals.join('; '),
     quickOptions: [
       { label: 'RT-P01: Profile Conformity Declaration', value: 'PT-01' },
+      { label: 'RT-P02: Profile Composition', value: 'PT-02' },
+      { label: 'RT-P03: Content Negotiation Menu', value: 'PT-03' },
       { label: 'RT-P04: Direct Metadata / No Landing Page', value: 'PT-04' },
       { label: 'RT-P05: Subsetting API Integration', value: 'PT-05' },
       { label: 'RT-P06: Hostwide Resource Discovery (Sitemaps)', value: 'PT-06' },
-      { label: 'RT-P07: Catalog Assistance', value: 'PT-07' }
+      { label: 'RT-P07: Catalog Assistance', value: 'PT-07' },
+      { label: 'RT-P08: Large Linkset Split-up', value: 'PT-08' },
+      { label: 'RT-P09: Release Linking', value: 'PT-09' }
     ]
   });
 
@@ -160,6 +164,88 @@ export function buildIntakeQuestions(
       quickOptions: [
         { label: 'JSON-LD Endpoint', value: `${seedUrl}.jsonld` },
         { label: 'Turtle Endpoint', value: `${seedUrl}.ttl` }
+      ]
+    });
+  } else if (patternId === 'PT-03') {
+    const altLink = seedLinks.find(l => l.rel.toLowerCase() === 'alternate');
+    const hasAlt = !!altLink;
+    items.push({
+      id: 'q-intake-alternate',
+      tier: 2,
+      patternId: 'PT-03',
+      rel: 'alternate',
+      title: 'Negotiable Representation Variant URI',
+      prompt: 'Which alternate format variant (Turtle, JSON-LD, HTML) is exposed in the content negotiation menu?',
+      didacticText: 'RT-P03 exposes all available serializations and anchors variants back to their conceptual URI with rel="self".',
+      currentValue: altLink?.target || `${seedUrl}.ttl`,
+      source: hasAlt ? 'AUTO_LINK_HEADER' : 'AUTO_HEURISTIC',
+      confidence: hasAlt ? 'high' : 'medium',
+      skipped: hasAlt,
+      evidence: hasAlt ? 'Discovered rel="alternate" in linkset or HTML' : 'Suggested Turtle serialization variant',
+      quickOptions: [
+        { label: 'Turtle Serialization', value: `${seedUrl}.ttl` },
+        { label: 'JSON-LD Serialization', value: `${seedUrl}.jsonld` }
+      ]
+    });
+  } else if (patternId === 'PT-07') {
+    const catLink = seedLinks.find(l => l.rel.toLowerCase() === 'api-catalog');
+    const hasCat = !!catLink;
+    items.push({
+      id: 'q-intake-api-catalog',
+      tier: 2,
+      patternId: 'PT-07',
+      rel: 'api-catalog',
+      title: 'RFC 9727 API Catalog Endpoint',
+      prompt: 'Where is the domain API catalog linkset located?',
+      didacticText: 'RT-P07 delegates large-scale discovery to typed catalogs and RFC 9727 api-catalog documents.',
+      currentValue: catLink?.target || `${origin}/.well-known/api-catalog`,
+      source: hasCat ? 'AUTO_LINK_HEADER' : 'AUTO_HEURISTIC',
+      confidence: hasCat ? 'high' : 'medium',
+      skipped: hasCat,
+      evidence: hasCat ? 'Found rel="api-catalog" link' : 'Suggested well-known API catalog path',
+      quickOptions: [
+        { label: 'Well-Known API Catalog', value: `${origin}/.well-known/api-catalog` }
+      ]
+    });
+  } else if (patternId === 'PT-08') {
+    const lsLink = seedLinks.find(l => l.rel.toLowerCase() === 'linkset');
+    const hasLs = !!lsLink;
+    items.push({
+      id: 'q-intake-linkset',
+      tier: 2,
+      patternId: 'PT-08',
+      rel: 'linkset',
+      title: 'Master RFC 9264 Linkset URI',
+      prompt: 'Where is the master or external RFC 9264 linkset document located?',
+      didacticText: 'RT-P08 splits large linksets into cacheable fragments linked via rel="item" and rel="collection".',
+      currentValue: lsLink?.target || `${seedUrl}.linkset.json`,
+      source: hasLs ? 'AUTO_LINK_HEADER' : 'AUTO_HEURISTIC',
+      confidence: hasLs ? 'high' : 'medium',
+      skipped: hasLs,
+      evidence: hasLs ? 'Discovered rel="linkset" pointer' : 'Suggested external JSON linkset path',
+      quickOptions: [
+        { label: 'JSON Linkset', value: `${seedUrl}.linkset.json` },
+        { label: 'Well-Known Linkset', value: `${origin}/.well-known/linkset` }
+      ]
+    });
+  } else if (patternId === 'PT-09') {
+    const verLink = seedLinks.find(l => l.rel.toLowerCase() === 'latest-version');
+    const hasVer = !!verLink;
+    items.push({
+      id: 'q-intake-latest-version',
+      tier: 2,
+      patternId: 'PT-09',
+      rel: 'latest-version',
+      title: 'Canonical Latest Release URI',
+      prompt: 'What is the URI of the latest authoritative release for this resource series?',
+      didacticText: 'RT-P09 connects conceptual series URIs to immutable snapshots via RFC 5829 versioning relations.',
+      currentValue: verLink?.target || `${seedUrl}/latest`,
+      source: hasVer ? 'AUTO_LINK_HEADER' : 'AUTO_HEURISTIC',
+      confidence: hasVer ? 'high' : 'medium',
+      skipped: hasVer,
+      evidence: hasVer ? 'Found rel="latest-version" link' : 'Suggested latest release path',
+      quickOptions: [
+        { label: 'Latest Release', value: `${seedUrl}/latest` }
       ]
     });
   }
